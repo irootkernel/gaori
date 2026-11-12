@@ -41,7 +41,7 @@ func TestMakeInstallTargetsAndResolver(t *testing.T) {
 	runExpectedExit(t, toolchainCmd, 0)
 
 	toolchainBin := filepath.Join(toolchainRoot, "v"+version, "bin", "gaori")
-	resolverCmd := exec.Command(filepath.Join(root, "scripts", "gaori-toolchain"), "--toolchain-status")
+	resolverCmd := exec.Command(filepath.Join(root, "scripts", "dev-toolchain"), "python", filepath.Join(root, "scripts", "gaori-toolchain"), "--toolchain-status")
 	resolverCmd.Dir = root
 	resolverCmd.Env = append(withoutGaoriEnv(os.Environ(), root), "GAORI_BIN="+toolchainBin)
 	resolverOutput := runExpectedExit(t, resolverCmd, 0)

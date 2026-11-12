@@ -1216,7 +1216,7 @@ func TestBinaryRunInsightsAreArtifactBackedAndReadOnly(t *testing.T) {
 func buildBinary(t *testing.T, root string) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "gaori")
-	cmd := exec.Command("go", "build", "-o", bin, "./cmd/gaori")
+	cmd := exec.Command(filepath.Join(root, "scripts", "dev-toolchain"), "go", "build", "-o", bin, "./cmd/gaori")
 	cmd.Dir = root
 	out, err := cmd.CombinedOutput()
 	if err != nil {

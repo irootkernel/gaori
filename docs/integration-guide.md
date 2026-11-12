@@ -150,7 +150,7 @@ scripts/gaori-toolchain --toolchain-status
 scripts/gaori-toolchain --version
 ```
 
-The resolver requires Python 3, absolute executable overrides, and an exact semantic-version match for metadata-selected binaries. It deliberately does not search `PATH`.
+The resolver requires Python 3.10 or newer, absolute executable overrides, and an exact semantic-version match for metadata-selected binaries. It deliberately does not search `PATH`.
 
 ## 2. Define project commands
 
@@ -364,3 +364,7 @@ For exact CLI syntax and a complete tested rule fixture, see the [CLI reference]
 Use the root `make build`, `make install`, and `make install-toolchain` targets for supported source development and installation. Gaori no longer exposes the aquarium-dev producer targets. The CLI and session-local STDIO MCP interfaces and both native skills remain supported independently of that retired development channel.
 
 Aquarium owns retirement of shared manager enrollment, command selectors, generations, launcher, and MCP infrastructure. Removing Gaori's source producer does not detach or delete host-managed state. No Gaori controller, resident service, or Haepari resource is required by this removal.
+
+Source-checkout development and release-helper execution use the pinned
+[development toolchains](development-toolchains.md). The Gaori binary does not
+acquire these development dependencies.

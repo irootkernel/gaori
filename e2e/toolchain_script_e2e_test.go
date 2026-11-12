@@ -269,10 +269,12 @@ func runToolchainScript(python, root, repo string, env []string, args ...string)
 
 func requirePython3(t *testing.T) string {
 	t.Helper()
-	python, err := exec.LookPath("python3")
+	root := projectRoot(t)
+	output, err := exec.Command(filepath.Join(root, "scripts", "dev-toolchain"), "python", "-I", "-c", "import sys; print(sys.executable)").Output()
 	if err != nil {
-		t.Fatalf("python3 is required for toolchain script e2e tests: %v", err)
+		t.Fatalf("pinned Python is required for toolchain script e2e tests: %v", err)
 	}
+	python := strings.TrimSpace(string(output))
 	return python
 }
 

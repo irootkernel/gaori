@@ -420,6 +420,7 @@ var (
 		".git":                     true,
 		"." + "man" + "ta":         true,
 		".gaori":                   true,
+		".toolchains":              true,
 		".mulgae":                  true,
 		".gjc":                     true,
 		".kat":                     true,

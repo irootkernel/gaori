@@ -4,6 +4,11 @@ This file records concise shipped outcomes and the planned next stable release. 
 
 ## v0.1.21 - Unreleased
 
+### Changed
+
+- Pin development and release-helper runtimes through one version manifest and explicit local setup and upgrade commands;
+  fail when required runtimes are missing or mismatched instead of using system versions.
+
 ## v0.1.20 - 2026-11-09
 
 ### Changed

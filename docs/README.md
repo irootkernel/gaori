@@ -34,6 +34,7 @@ These documents remain outside the role directories but have one explicit owner 
 | [Parser support matrix](parser-support.md) | Specifications-owned support-tier, evidence, limitation, and promotion contract |
 | [Integration guide](integration-guide.md) | Specifications-owned parent-project capability and adoption contract |
 | [Requirements-to-test matrix](requirements-test-matrix.md) | Specifications-owned traceability from completed requirements to executable evidence |
+| [Development toolchains](development-toolchains.md) | Root Make-owned exact development and release-helper runtimes, provisioning and upgrade commands |
 | [Testing contract](../TESTING.md) | Root Make-owned stage mapping, environment safety, diagnostics, Gaori parser mapping, and approved legacy waiver authority |
 | [Aquarium parser handoff](handoffs/aquarium-test-framework-parser.md) | Specifications-owned durable cross-project parser and adoption contract |
 | [Long-running await guidance](long-running-await-guidance.md) | Implementation-tips-owned source-skill guidance and downstream adoption boundary |

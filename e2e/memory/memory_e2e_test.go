@@ -54,7 +54,7 @@ func TestBinaryMemoryCampaign(t *testing.T) {
 	}
 	probeCtx, probeCancel := context.WithDeadline(context.Background(), deadline.Add(-time.Minute))
 	defer probeCancel()
-	probe := exec.CommandContext(probeCtx, "python3", filepath.Join(root, "scripts", "test-memory"), "campaign", filepath.Join(binDir, "gaori"), root)
+	probe := exec.CommandContext(probeCtx, filepath.Join(root, "scripts", "dev-toolchain"), "python", filepath.Join(root, "scripts", "test-memory"), "campaign", filepath.Join(binDir, "gaori"), root)
 	probe.Dir = root
 	probe.Cancel = func() error { return probe.Process.Signal(os.Interrupt) }
 	probe.WaitDelay = 10 * time.Second

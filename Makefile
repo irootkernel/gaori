@@ -1,5 +1,5 @@
-GO ?= go
-GOLANGCI_LINT ?= golangci-lint
+DEV_TOOLCHAIN := $(CURDIR)/scripts/dev-toolchain
+export GO PYTHON RELEASE_PYTHON GOLANGCI_LINT
 BINARY := gaori
 .DEFAULT_GOAL := build
 BIN_DIR := bin
@@ -19,10 +19,10 @@ GUARDRAIL_TEST_PATTERN := ^(TestAwaitRunDocumentationContract|TestMCPDocumentati
 
 build:
 	mkdir -p $(BIN_DIR)
-	$(GO) build -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/$(BINARY) ./cmd/$(BINARY)
+	"$(DEV_TOOLCHAIN)" go build -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/$(BINARY) ./cmd/$(BINARY)
 
 install:
-	env -u GOPATH $(GO) install -ldflags "$(LDFLAGS)" ./cmd/$(BINARY)
+	env -u GOPATH "$(DEV_TOOLCHAIN)" go install -ldflags "$(LDFLAGS)" ./cmd/$(BINARY)
 
 install-toolchain:
 	@GAORI_INSTALL_VERSION="$(VERSION)" GAORI_INSTALL_TOOLCHAIN_VERSION="$(TOOLCHAIN_VERSION)" GAORI_INSTALL_ROOT="$(TOOLCHAIN_ROOT)" GAORI_INSTALL_BIN_DIR="$(BIN_DIR)" GAORI_INSTALL_BINARY="$(BINARY)" ./scripts/install-toolchain
@@ -42,33 +42,53 @@ test-prepare:
 	@echo "[test] test-prepare complete"
 
 format:
-	$(GO) fmt ./...
+	"$(DEV_TOOLCHAIN)" go fmt ./...
 
 lint:
-	$(GOLANGCI_LINT) run ./...
-	$(GOLANGCI_LINT) run --build-tags integration ./internal/cli
+	"$(DEV_TOOLCHAIN)" lint run ./...
+	"$(DEV_TOOLCHAIN)" lint run --build-tags integration ./internal/cli
 
 vet:
-	$(GO) vet ./...
-	$(GO) vet -tags=integration ./internal/cli
+	"$(DEV_TOOLCHAIN)" go vet ./...
+	"$(DEV_TOOLCHAIN)" go vet -tags=integration ./internal/cli
 
 guardrails:
-	$(GO) test -count=1 $(E2E_PACKAGES) -run '$(GUARDRAIL_TEST_PATTERN)'
+	"$(DEV_TOOLCHAIN)" go test -count=1 $(E2E_PACKAGES) -run '$(GUARDRAIL_TEST_PATTERN)'
 
 test-unit:
-	$(GO) test -race -count=1 $(UNIT_PACKAGES)
+	"$(DEV_TOOLCHAIN)" go test -race -count=1 $(UNIT_PACKAGES)
 	@echo "[test] test-unit complete"
 
 test-int:
-	$(GO) test -race -count=1 -tags=integration $(INTEGRATION_PACKAGES)
+	"$(DEV_TOOLCHAIN)" go test -race -count=1 -tags=integration $(INTEGRATION_PACKAGES)
 	@echo "[test] test-int complete"
 
 test-e2e:
-	$(GO) test -count=1 -parallel=1 $(E2E_PACKAGES) -skip '$(GUARDRAIL_TEST_PATTERN)'
+	"$(DEV_TOOLCHAIN)" go test -count=1 -parallel=1 $(E2E_PACKAGES) -skip '$(GUARDRAIL_TEST_PATTERN)'
 	@echo "[test] test-e2e complete"
 
 clean:
 	rm -rf $(BIN_DIR)
 
 test-memory:
-	$(GO) test -count=1 -timeout 30m -v ./e2e/memory
+	"$(DEV_TOOLCHAIN)" go test -count=1 -timeout 30m -v ./e2e/memory
+
+.PHONY: help toolchain-install toolchain-status toolchain-check toolchain-pin
+help:
+	@echo "Development: build format lint vet guardrails test test-unit test-int test-e2e test-memory"
+	@echo "Product installation: install install-toolchain"
+	@echo "Toolchains: toolchain-install toolchain-status toolchain-check"
+	@echo "Upgrade: make toolchain-pin TOOL=go TOOL_VERSION=X.Y.Z; make toolchain-install; make test"
+	@echo "External helpers: scripts/dev-toolchain release-python <helper.py> [args...]"
+
+toolchain-install:
+	@"$(DEV_TOOLCHAIN)" install
+
+toolchain-status:
+	@"$(DEV_TOOLCHAIN)" status
+
+toolchain-check:
+	@"$(DEV_TOOLCHAIN)" check
+
+toolchain-pin:
+	@"$(DEV_TOOLCHAIN)" pin "$(TOOL)" "$(TOOL_VERSION)"

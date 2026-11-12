@@ -18,6 +18,17 @@ import sys
 import tempfile
 import time
 
+# Source-checkout entrypoints refuse an ambient interpreter with a different pin.
+_runtime_manifest = Path(__file__).resolve().parent.parent / "toolchains.env"
+if _runtime_manifest.is_file():
+    _python_pin = next((line.split("=", 1)[1] for line in _runtime_manifest.read_text().splitlines()
+                        if line.startswith("PYTHON_VERSION=")), None)
+    if _python_pin != ".".join(map(str, sys.version_info[:3])):
+        sys.exit("Python version mismatch; run scripts/dev-toolchain python " + __file__)
+elif (Path(__file__).resolve().parent.parent / "go.mod").is_file():
+    sys.exit("Missing toolchains.env; restore the project toolchain manifest")
+
+
 MIB = 1024 * 1024
 CHUNK = 32 * 1024
 WATCHDOG = 120

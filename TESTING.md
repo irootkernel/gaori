@@ -65,7 +65,11 @@ The tracked mapping is `.gaori/tester.yaml`. Parser availability is checked inde
 - **Teardown:** Go test cleanup removes the exact temporary roots, and process tests terminate only the child process or process group they created.
 - **Credentials and cost:** No credential variables, paid requests, containers, databases, or external sandbox resources are used.
 
-`python3` is a required prerequisite for the toolchain-script E2E scenarios. Its absence fails the E2E stage with an explicit diagnostic; it is never converted into a successful skip.
+Run `make toolchain-install` explicitly first. Exact execution versions come from
+`toolchains.env`; [development toolchains](docs/development-toolchains.md) defines
+installation, status, upgrades and invocation. E2E requires the pinned Python;
+absence or mismatch fails rather than skips. The resolver requires Python 3.10+
+when separately consumed; the memory harness minimum below is a distinct contract.
 
 ## Separate memory campaign
 

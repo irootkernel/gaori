@@ -40,7 +40,18 @@ go install github.com/irootkernel/gaori@v0.1.20
 gaori --version
 ```
 
-Building the current source checkout requires Go 1.27.1 or newer.
+The minimum supported Go version is declared in `go.mod`. Source-checkout commands
+use the exact versions in [`toolchains.env`](toolchains.env), independently of
+system upgrades. Provision them explicitly before building:
+
+```bash
+make toolchain-install
+make toolchain-status
+make help
+```
+
+See [development toolchains](docs/development-toolchains.md) for prerequisites,
+upgrades, overrides, and release-helper commands.
 
 From a source checkout, use:
 
