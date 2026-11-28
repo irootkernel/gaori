@@ -41,3 +41,11 @@ a forced shutdown. Do not add a speculative runtime change; no orphan-free guara
 claimed.
 
 Owner: Gaori test-harness maintainers. Reclassify this finding only when its work becomes epic-sized or is adopted into the canonical roadmap.
+
+## Scoped run excerpt filename collision across commands
+
+Under `--run-id <id>`, every command shares one `.gaori/runs/scoped/<id>/artifacts/test/excerpts/` directory (`internal/artifacts/artifacts.go`) while failure extraction numbers retained failures `F001`, `F002`, … independently per command (`internal/extract/extract.go`). If two failing commands execute under the same `--run-id`, the second command's `excerpts/F001.log` overwrites the first command's excerpt, and `summary.json` currently stores no per-failure excerpt digest to detect the replacement on CLI `excerpt` reads.
+
+Changing the fixed scoped excerpt path layout requires its own ADR and consumer migration review. Adding per-failure `excerpt_sha256` to `summary.json` (planned as `OBSRV-002` and `OBSRV-004` in the [OBSRV dossier](../todo/TODO-OBSRV.md)) will make replacement fail closed on verified reads without changing the layout.
+
+Owner: Gaori artifact maintainers. Reclassify this finding only when its work becomes epic-sized or is adopted into the canonical roadmap.

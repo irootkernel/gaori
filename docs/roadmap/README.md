@@ -1,7 +1,7 @@
 # Gaori Roadmap
 
-Status: Completed through `RSTAT`, `AQDEV-001`, `SKMOD`, `LOMEM`, and `FLOG`; `AQADP`, `AWAIT-005`, and `AWAIT-007` deferred
-Scope: Implementation tracking for the Gaori v0.1 standalone baseline, hardening, tag and parser selection, release readiness, identity migration, operator-directed standalone evidence cleanup, portable project config, CLI usability improvements, session-local MCP execution, token-efficient terminal waiting and host-wait guidance, the parser catalog plus Dart/Patrol extraction epic, run-status and timing insights, Aquarium development-channel integration, deferred Aquarium qualification and downstream adoption tracking, adopted bounded-memory log processing, and complete raw-log analysis
+Status: Completed through `RSTAT`, `AQDEV-001`, `SKMOD`, `LOMEM`, and `FLOG`; `LIVEM`, `OBSRV`, and `CTXRF` planned, with `OBSRV-006` blocked; `AQADP`, `AWAIT-005`, and `AWAIT-007` deferred
+Scope: Implementation tracking for the Gaori v0.1 standalone baseline, hardening, tag and parser selection, release readiness, identity migration, operator-directed standalone evidence cleanup, portable project config, CLI usability improvements, session-local MCP execution, token-efficient terminal waiting and host-wait guidance, the parser catalog plus Dart/Patrol extraction epic, run-status and timing insights, Aquarium development-channel integration, deferred Aquarium qualification and downstream adoption tracking, adopted bounded-memory log processing, complete raw-log analysis, and the planned live running marker, CLI observation profile, and correlation context refs for Gul cockpit integration
 
 This roadmap is a delivery record, not an operator guide or a promise that out-of-scope capabilities will be added. See the [integration guide](../integration-guide.md) for the current supported/unsupported capability boundary and the [todo index](../todo/README.md) for future candidates and active epic dossiers.
 
@@ -11,9 +11,61 @@ Existing `Done` entries record completion of the original v0.1 implementation sl
 
 Current implementation snapshot:
 - `In Progress`: None
-- `Planned`: None
+- `Planned`: `LIVEM-001` to `LIVEM-003`, `OBSRV-001` to `OBSRV-005`, `OBSRV-007`, `CTXRF-001`, `CTXRF-002`
+- `Blocked`: `OBSRV-006`
 - `Done`: `FLOG-009`, `FLOG-010`, `FLOG-011`, `FLOG-012`, `LOMEM-001` to `LOMEM-006`, `SETUP-001` to `SETUP-003`, `RUNNR-001` to `RUNNR-003`, `ARTIF-001` to `ARTIF-003`, `PARSE-001` to `PARSE-011`, `SAFEY-001` to `SAFEY-004`, `CLIUX-001` to `CLIUX-008`, `RULES-001` to `RULES-005`, `DOCUM-001` to `DOCUM-003`, `HARDE-001` to `HARDE-007`, `TAGS-001`, `ADHOC-001`, `ADHOC-002`, `RELRV-001` to `RELRV-009`, `BRAND-001`, `CLEAN-001`, `PORTA-001`, `MCP-001` to `MCP-006`, `AWAIT-001` to `AWAIT-004`, `AWAIT-006`, `RSTAT-001` to `RSTAT-004`, `AQDEV-001`, `SKMOD-001`, `SKMOD-002`
 - `Deferred`: `AQADP` (`QUALI-001`, `QUALI-002`, `CONSUMER-SUDAL-001`), `AWAIT-005`, `AWAIT-007`
+
+## LIVEM: Live running marker and attempt-bound publication
+
+Status: Planned
+
+Detailed SOT: [LIVEM dossier](../todo/TODO-LIVEM.md)
+
+Owner: Gaori team. Adopted on 2026-11-29 after Master approved live running-state visibility outside MCP for the Gul single-cockpit direction (decision D1). Requirements: the planned `GAORI-REQ-RQLIV-*` family, written by `LIVEM-001`. Decision: `ADR-0024`, proposed by `LIVEM-001`; it amends ADR-0012 and ADR-0020 only. Shared interface specification: Gul repository (`irootkernel/gul`), `docs/aquarium-interfaces/README.md`, "Aquarium interface set v1", commit `a53dd0f35e14e687559f7a7f0cc8e32e719ea712`; D numbers refer to its decision record (Appendix A).
+
+The sequence is `LIVEM-001 -> LIVEM-002 -> LIVEM-003`; each task depends on the previous task, and `LIVEM-001` has no incomplete predecessor. The epic delivers the artifact writer side: atomic ordered publication, `attempt_id`, and a separate non-authoritative `<command-id>.running.json` marker. `status.json` stays terminal-only, and the epic adds no daemon, heartbeat, ledger, recovery, reattach, or marker-based cancel. This plan does not change current binary behavior.
+
+| Task ID | Status | Goal | Verification | Reference |
+|---|---|---|---|---|
+| LIVEM-001 | Planned | Record proposed `ADR-0024` and planned `RQLIV` requirements for the running marker, attempt binding, lock and probe protocol, publication order, platform limits, crash durability, and abandoned-run disposition, and obtain Master's acceptance of the ADR. | Documentation links and IDs, consistency with ADR-0005, ADR-0010, ADR-0012, ADR-0016, ADR-0018, ADR-0020, `GAORI-REQ-RQMEM-007` and `GAORI-REQ-RQMCP-006`, `make guardrails`, and `git diff --check`. | `ADR-0024`; dossier LIVEM-001 |
+| LIVEM-002 | Planned | Publish excerpts, `summary.md`, `summary.json`, and `status.json` atomically in that order through hidden temporary files, and add a per-execution `attempt_id` to `status.json` and `summary.json` outside the `status_hash` inputs. | Focused artifact tests for order, temporary-name exclusion, containment and symlink safety, unchanged `status_hash`, legacy readability, and partial-read absence; integration and E2E coverage for configured, ad-hoc, MCP-started, and summarize paths. | `RQLIV`; `ADR-0024`; dossier LIVEM-002 |
+| LIVEM-003 | Planned | Write and lock the running marker before the raw log is opened for CLI and MCP-started runs, unlink it after publication, fail a second fixed-path attempt with exit `3`, and synchronize integration, architecture, user-interface, and `use-gaori` documentation. | Focused tests for each writer-reachable classification row, lock non-inheritance, exit-`3` before any artifact is opened, marker removal on success and error, crash between publish and unlink, and bounded redacted contents; built-binary Unix E2E; recorded non-Unix coverage. | `RQLIV`; `ADR-0024`; dossier LIVEM-003 |
+
+## OBSRV: CLI observation profile
+
+Status: Planned
+
+Detailed SOT: [OBSRV dossier](../todo/TODO-OBSRV.md)
+
+Owner: Gaori team; the Aquarium plugin's maintainers own the consumer update that gates `OBSRV-006`. Adopted on 2026-11-29 after Master approved unifying Gaori's read-only `--json` outputs onto the shared CLI observation envelope (decisions D2 to D5). Requirements: the planned `GAORI-REQ-RQOBS-*` family and amendments to existing requirements, written by `OBSRV-001`. Decision: `ADR-0025`, proposed by `OBSRV-001`. Shared interface specification: Gul repository (`irootkernel/gul`), `docs/aquarium-interfaces/README.md`, "Aquarium interface set v1", commit `a53dd0f35e14e687559f7a7f0cc8e32e719ea712`; D numbers refer to its decision record (Appendix A).
+
+The sequence is `OBSRV-001 -> OBSRV-002 -> OBSRV-003 -> OBSRV-004 -> OBSRV-005 -> OBSRV-006 -> OBSRV-007`. `OBSRV-002` also depends on `LIVEM-002`, and `OBSRV-004` on `LIVEM-003`. `OBSRV-006` is blocked until the Aquarium plugin releases an update that reads both the current flat output and the envelope, and until a Gaori release carries the dual-read source skills from `OBSRV-005`. Every task before `OBSRV-006` keeps the default output of existing commands unchanged. `gaori run --json` and the authoritative command exit code are unchanged throughout. This plan does not change current binary behavior.
+
+| Task ID | Status | Goal | Verification | Reference |
+|---|---|---|---|---|
+| OBSRV-001 | Planned | Record proposed `ADR-0025`, planned `RQOBS` requirements, and the amendments to `GAORI-REQ-RQDEV-003`, `RQCLI-005`, `RQCLI-010`, `RQCLI-013`, `RQCLI-014`, `RQCLI-015`, and `RQINS-004`; lock the command matrix, schema names, error-code table, page-size numbers, and per-tool MCP parity decisions; obtain Master's acceptance of the ADR. | Documentation links and IDs, consistency with the cited interface set, ADR-0002, ADR-0005, ADR-0016, and ADR-0020, `make guardrails`, and `git diff --check`. | `ADR-0025`; dossier OBSRV-001 |
+| OBSRV-002 | Planned | Add the additive `status.json` fields (schema identifier, `git_revision`, `git_dirty`, nullable `duration_ms`, `redaction_configured`) and per-failure `excerpt_sha256` in `summary.json`, all outside the `status_hash` inputs. | Focused artifact and insights tests for unchanged `status_hash`, legacy readability, `null` rather than `0` durations, digest correctness, and summary-budget behavior; integration coverage for run and summarize. | `RQOBS`; `ADR-0025`; dossier OBSRV-002 |
+| OBSRV-003 | Planned | Build the envelope and stdout error-envelope infrastructure and extend `version --json` with `read_schemas` and the static per-code error table while keeping `name` and `version` unchanged. | Focused CLI tests for the handshake shape, an empty `read_schemas` before any enveloped command exists, non-echoing errors, unchanged `gaori --version` and toolchain script behavior; built-binary E2E. | `RQOBS`; `GAORI-REQ-RQDEV-003`; dossier OBSRV-003 |
+| OBSRV-004 | Planned | Add `runs show` and run-addressed `excerpt`, emitted in the envelope from their first release, with status, summary, and excerpt digest-chain verification and marker-based liveness classification. | Focused and integration tests for every classification row, hash and metadata mismatch, the retryable publish window, legacy summaries, the scoped excerpt collision failing closed, containment and symlink safety, `--output-dir` exclusion, no raw-log access, and handshake entries that declare the probe's `lock` effect; built-binary E2E. | `RQOBS`; `GAORI-REQ-RQCLI-005`; dossier OBSRV-004 |
+| OBSRV-005 | Planned | Build the listing engine for `--scope`, `--run-id`, the total sort key, keyset cursors, opt-in liveness, and the `source.revision` digest, exposing only opt-in additive selectors on the existing flat `runs list` output; update the Gaori source skills to read both the flat and the enveloped shapes. | Focused tests for ordering, cursor binding and invalidation, scoped-rerun paging limits, selector validation with exit `2`, unchanged default output, and `clean` parity; skill contract tests over flat and enveloped fixtures, including both released `runs stats` and `runs estimate` schema values and an unknown major; integration and E2E coverage. | `RQOBS`; `GAORI-REQ-RQCLI-013`; dossier OBSRV-005 |
+| OBSRV-006 | Blocked | Move `runs list`, `runs stats`, `runs estimate`, `excerpt`, `config check`, and the `parsers` read commands onto the envelope in one change for one release, with stdout error envelopes, typed `config_not_found`, the bounded `runs list` default and `--limit 0` rejection, and synchronized skills and documentation. | Blocked on the Aquarium plugin's dual-read update, confirmed by Master, and on an earlier Gaori release that carries the dual-read source skills from `OBSRV-005`. Then contract tests for every enveloped command and error code, pre-existing document schemas preserved inside `data`, unchanged MCP outputs, skill contract tests, documentation readback, and built-binary E2E. | `RQOBS`; `ADR-0025`; dossier OBSRV-006 |
+| OBSRV-007 | Planned | Complete requirement traceability and the MCP parity regression, then close the epic. | Named requirement-to-test mappings, documentation and skill readback, `make test`, and `git diff --check`. | `RQOBS`; `GAORI-REQ-RQDOC-001`; dossier OBSRV-007 |
+
+## CTXRF: Correlation context refs
+
+Status: Planned
+
+Detailed SOT: [CTXRF dossier](../todo/TODO-CTXRF.md)
+
+Owner: Gaori team. Adopted on 2026-11-29 after Master approved recording cross-tool correlation refs as opaque attribution hints (decisions D5 and D10 to D13). Requirements: the planned `GAORI-REQ-RQCTX-*` family, written by `CTXRF-001`. Decision: `ADR-0026`, proposed by `CTXRF-001`. Shared interface specification: Gul repository (`irootkernel/gul`), `docs/aquarium-interfaces/README.md`, "Aquarium interface set v1", commit `a53dd0f35e14e687559f7a7f0cc8e32e719ea712`; D numbers refer to its decision record (Appendix A).
+
+The sequence is `CTXRF-001 -> CTXRF-002`. `CTXRF-001` depends on `LIVEM-003` and `OBSRV-002` and may land before `OBSRV-006`; `CTXRF-002` depends on `OBSRV-005`. Refs never select rules, gate a result, or change the authoritative command exit code. This plan does not change current binary behavior.
+
+| Task ID | Status | Goal | Verification | Reference |
+|---|---|---|---|---|
+| CTXRF-001 | Planned | Record proposed `ADR-0026` and planned `RQCTX` requirements and obtain Master's acceptance; then accept repeatable `--context-ref` on `run` and `summarize`, per-start MCP `context_refs`, and CLI-only `AQUARIUM_CONTEXT`, with strict validation, the explicit-then-ambient merge, and storage outside the `status_hash` inputs and the summary evidence budget. | Focused tests for grammar, bounds, redaction collision, merge order, de-duplication, ambient drop with one diagnostic, unchanged `status_hash` and signatures, budget isolation, and an MCP server that ignores and strips the ambient variable; built-binary coverage for run, summarize, and both MCP start tools. | `RQCTX`; `ADR-0026`; dossier CTXRF-001 |
+| CTXRF-002 | Planned | Add exact-match `runs list --context-ref` filtering, return recorded refs from `runs show` and `runs list`, synchronize skills and documentation, and close the epic. | Focused and integration tests for filtering, bounded output, and linked worktrees with identical scoped identifiers staying separate, named requirement-to-test mappings, documentation and skill readback, `make test`, and `git diff --check`. | `RQCTX`; `GAORI-REQ-RQDOC-001`; dossier CTXRF-002 |
 
 ## FLOG: Complete raw-log analysis
 

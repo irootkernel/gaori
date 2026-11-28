@@ -68,6 +68,7 @@ For Gaori maintainers:
 9. For the completed `LOMEM` epic, read the [RQMEM requirements](specs/README.md#rqmem-bounded-memory-log-processing), [ADR-0021](architecture-decision-records/README.md#adr-0021-bound-log-memory-without-changing-evidence-semantics), [bounded pipeline architecture](architecture/README.md#bounded-memory-log-pipeline), and [resource measurements](implementation-tips/README.md#bounded-memory-resource-campaign).
 
 10. For the completed `FLOG` epic, read the [RQLOG requirements](specs/README.md#rqlog-complete-raw-log-analysis), [ADR-0023](architecture-decision-records/README.md#adr-0023-complete-log-analysis-with-input-proportional-memory), [log pipeline architecture](architecture/README.md#bounded-memory-log-pipeline), the [resource smoke contract](../TESTING.md#separate-memory-campaign), and its [resource smoke record](implementation-tips/README.md#complete-log-resource-smoke).
+11. For the planned `LIVEM`, `OBSRV`, and `CTXRF` epics, read their dossiers ([LIVEM](todo/TODO-LIVEM.md), [OBSRV](todo/TODO-OBSRV.md), [CTXRF](todo/TODO-CTXRF.md)); each cites the shared Aquarium interface specification it depends on.
 
 ## Current delivery state
 
@@ -78,6 +79,8 @@ The standalone v0.1 baseline and session-local STDIO MCP interface are implement
 The completed [LOMEM](roadmap/README.md#lomem-bounded-memory-log-processing) epic delivers bounded-memory capture, import, inference, and materialization without changing the existing extraction window or public contracts. The bounded pipeline and separate macOS arm64 [resource campaign](implementation-tips/README.md#bounded-memory-resource-campaign) are verified; Linux scaling remains unmeasured.
 
 The completed [FLOG](roadmap/README.md#flog-complete-raw-log-analysis) epic removes raw-log analysis limits in the source tree under accepted ADR-0023, using existing parsers and Go regexp with input-proportional analysis memory and replacing the unimplemented bounded-memory proposal on the `idiot` branch. FLOG-009 delivered complete analysis for configured/ad-hoc CLI runs, both MCP start paths and summarize, FLOG-010 for `parsers detect`, and FLOG-011 for rule fixture testing, legacy `rules propose --raw-log` sources and `config check --sample`, where only the legacy proposal's selected span stays limited to 256 KiB. FLOG-012 added integrated cross-surface verification and the finite complete-log resource smoke behind `make test-memory`. This records source delivery only, not a release, installation, runtime activation or Master's overall acceptance.
+
+The planned [LIVEM](roadmap/README.md#livem-live-running-marker-and-attempt-bound-publication), [OBSRV](roadmap/README.md#obsrv-cli-observation-profile), and [CTXRF](roadmap/README.md#ctxrf-correlation-context-refs) epics register Gaori's part of the Gul single-cockpit direction: a live running marker with attempt-bound publication, the shared CLI observation envelope for read-only JSON, and correlation context refs. They are planning records only. No ADR, requirement, or binary behavior has changed, and `OBSRV-006` is blocked on an Aquarium plugin update owned by that repository.
 
 ## Roadmap identity and dossier lifecycle
 
