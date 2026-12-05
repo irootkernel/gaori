@@ -7,7 +7,6 @@ import (
 	"github.com/irootkernel/gaori/internal/artifacts"
 )
 
-//nolint:unused // OBSRV-004 connects the first observation readers.
 type (
 	observationEnvelope struct {
 		Schema      string            `json:"schema"`
@@ -62,7 +61,6 @@ var observationErrorTable = [14]observationErrorEntry{
 	{Code: "run_not_found", ExitCode: 3, ActionClass: "target_missing"},
 }
 
-//nolint:unused // OBSRV-004 connects the first observation readers.
 func writeObservationEnvelope(w io.Writer, info BuildInfo, schema string, data any, page *observationPage) error {
 	dataBytes, err := json.Marshal(data)
 	if err != nil {
@@ -85,18 +83,21 @@ func writeObservationEnvelope(w io.Writer, info BuildInfo, schema string, data a
 	return json.NewEncoder(w).Encode(envelope)
 }
 
-//nolint:unused // OBSRV-004 connects the first observation readers.
-func writeObservationError(stdout, stderr io.Writer, info BuildInfo, code string, diagnostic error) int {
+func lookupObservationError(code string) observationErrorEntry {
 	var selected observationErrorEntry
 	for _, entry := range observationErrorTable {
 		if entry.Code == code {
-			selected = entry
-			break
+			return entry
 		}
 		if entry.Code == "internal_error" {
 			selected = entry
 		}
 	}
+	return selected
+}
+
+func writeObservationError(stdout, stderr io.Writer, info BuildInfo, code string, diagnostic error) int {
+	selected := lookupObservationError(code)
 	if diagnostic != nil {
 		writeLine(stderr, diagnostic)
 	}

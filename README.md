@@ -65,7 +65,7 @@ Projects that pin a local Gaori toolchain can install the versioned binary at `~
 VERSION=0.1.20 make install-toolchain
 ```
 
-`gaori version` and `gaori --version` print `gaori v<version>`. In the upcoming v0.1.21 release, `gaori version --json` and `gaori --version --json` report `name`, the single-`v` `version`, an empty `read_schemas` array, and the [observation error table](docs/integration-guide.md#1-select-and-verify-the-binary).
+`gaori version` and `gaori --version` print `gaori v<version>`. In the upcoming v0.1.21 release, `gaori version --json` and `gaori --version --json` report `name`, the single-`v` `version`, `read_schemas` for `excerpt` and `runs show`, and the observation error table. See the [CLI handshake](docs/integration-guide.md#1-select-and-verify-the-binary).
 
 ## Optional: configure an AI coding agent
 
@@ -412,7 +412,14 @@ gaori clean --older-than 30d
 
 Use `gaori clean --all --dry-run` to preview all eligible history. Cleanup requires exactly one of `--older-than <Nd>` or `--all`; omitting a selector fails without deleting anything. It only removes completed `.gaori/runs/standalone/` directories. Config, rules, proposals, toolchain metadata, incomplete runs, scoped runs, and `--output-dir` evidence remain unchanged.
 
-Retrieve one failure excerpt without opening the full raw log:
+Inspect a scoped run and retrieve one verified failure excerpt. Copy `attempt_id` from `runs show --json` to bind either read to that attempt in a rerunnable slot. Standalone runs use their UTC timestamp directory name as the native ID.
+
+```bash
+gaori runs show --json scoped.local-check.unit
+gaori excerpt scoped.local-check.unit F001
+```
+
+The local summary-path form remains available for existing scripts and caller-selected output directories.
 
 ```bash
 gaori excerpt \

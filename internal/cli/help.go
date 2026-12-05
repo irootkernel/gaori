@@ -70,7 +70,7 @@ Commands:
   summarize   Create evidence artifacts from an existing raw log
   excerpt     Read one bounded failure excerpt
   clean       Remove explicitly selected standalone evidence
-  runs        List completed standalone run evidence
+  runs        Inspect run evidence and command history
   config      Validate project configuration and rules
   rules       Inspect and manage project extraction rules
   parsers     List parser labels, diagnose a raw log, and print the parser catalog
@@ -90,7 +90,7 @@ Use "gaori help <command>" for command details.
 	"version": `Usage: gaori version [--json]
 
 Show the selected Gaori binary name and v-prefixed semantic version.
-JSON output contains exactly name and version.
+JSON output also includes read_schemas and errors.
 `,
 	"run": `Usage:
   gaori run <command-id>
@@ -104,9 +104,12 @@ Ad-hoc timeout defaults to 600 seconds; --timeout-sec accepts 1 through 86400.
 
 Copy and summarize an existing raw log without rerunning its command.
 `,
-	"excerpt": `Usage: gaori excerpt --summary <summary.json> <failure-id>
+	"excerpt": `Usage:
+  gaori excerpt [--attempt-id <uuid>] <native-id> <failure-id>
+  gaori excerpt --summary <summary.json> <failure-id>
 
-Read one bounded excerpt referenced by a Gaori summary JSON artifact.
+Verify a bounded excerpt by run and failure ID. Run-addressed JSON uses
+gaori.excerpt/v1. The local --summary form keeps its existing flat JSON.
 `,
 	"clean": `Usage: gaori clean (--older-than <Nd> | --all) [--dry-run]
 
@@ -116,6 +119,7 @@ Remove explicitly selected completed standalone evidence. Use --dry-run first.
 
 Commands:
   list      List completed standalone run evidence
+  show      Inspect a run by native ID
   stats     Derive statistics for one configured command
   estimate  Estimate position from caller-observed elapsed time
 
@@ -126,6 +130,12 @@ Use "gaori help runs <command>" for command details.
 Report completed evidence under .gaori/runs/standalone/, newest first, without
 reading raw logs or creating artifacts. --status accepts passed, failed,
 timed_out, killed, or internal_error.
+`,
+	"runs show": `Usage: gaori runs show [--attempt-id <uuid>] <native-id>
+
+Show verified terminal evidence or marker liveness. Use a standalone UTC
+timestamp directory name or scoped.<run-id>.<command-id>. JSON uses
+gaori.runs-show/v1. Accepts --repo and --json and opens no raw logs.
 `,
 	"runs stats": `Usage: gaori runs stats <command-id> [--git-revision <full-object-id>] [--include-dirty] [--limit <1..50>]
 

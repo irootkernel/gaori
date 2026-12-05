@@ -10,8 +10,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/irootkernel/gaori/internal/model"
 	"github.com/irootkernel/gaori/internal/safety"
@@ -325,4 +327,37 @@ func ComputeStatusHash(status model.Status) string {
 		status.RawLogPath,
 	}
 	return SHA256([]byte(strings.Join(ordered, "\n")))
+}
+
+func FailureSignatureHashes(failures []model.Failure) []string {
+	out := make([]string, 0, len(failures))
+	for _, failure := range failures {
+		out = append(out, SHA256([]byte(jsonDecodedText(failure.Signature))))
+	}
+	sort.Strings(out)
+	return out
+}
+
+// jsonDecodedText returns the text a JSON decoder reads back from summary.json:
+// encoding/json writes each invalid UTF-8 byte as one U+FFFD, so signature hashes
+// must hash that text to match decoded-summary consumers. Valid text is unchanged.
+func jsonDecodedText(text string) string {
+	if utf8.ValidString(text) {
+		return text
+	}
+	var b strings.Builder
+	// Ranging over a string yields one U+FFFD for each invalid byte.
+	for _, r := range text {
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+func WarningSignatureHashes(warnings []model.Warning) []string {
+	out := make([]string, 0, len(warnings))
+	for _, warning := range warnings {
+		out = append(out, SHA256([]byte(jsonDecodedText(warning.Signature))))
+	}
+	sort.Strings(out)
+	return out
 }

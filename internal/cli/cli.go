@@ -12,11 +12,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/irootkernel/gaori/internal/artifacts"
 	"github.com/irootkernel/gaori/internal/config"
@@ -29,12 +27,13 @@ import (
 )
 
 type globalOptions struct {
-	ConfigPath  string
-	RepoRoot    string
-	OutputDir   string
-	RunID       string
-	JSON        bool
-	ShowVersion bool
+	ConfigPath    string
+	RepoRoot      string
+	OutputDir     string
+	RunID         string
+	JSON          bool
+	ShowVersion   bool
+	readForbidden bool
 }
 
 type runResult struct {
@@ -98,8 +97,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 func Run(args []string, stdout, stderr io.Writer, info BuildInfo) int {
 	opts, remaining, err := parseGlobalOptions(args)
 	if err != nil {
-		writeLine(stderr, err)
-		return int(model.ExitCodeConfigError)
+		return writeDispatchError(opts, remaining, stdout, stderr, info, err)
 	}
 	if path, ok := helpRequest(remaining); ok {
 		if err := writeHelp(stdout, path); err != nil {
@@ -108,7 +106,7 @@ func Run(args []string, stdout, stderr io.Writer, info BuildInfo) int {
 		}
 		return 0
 	}
-	if opts.ShowVersion {
+	if opts.ShowVersion && !isObservationRequest(remaining) {
 		writeVersion(stdout, info, opts.JSON)
 		return 0
 	}
@@ -122,8 +120,7 @@ func Run(args []string, stdout, stderr io.Writer, info BuildInfo) int {
 
 	repoRoot, err := resolveRepoRoot(opts.RepoRoot)
 	if err != nil {
-		writeLine(stderr, err)
-		return int(model.ExitCodeConfigError)
+		return writeDispatchError(opts, remaining, stdout, stderr, info, err)
 	}
 	opts.RepoRoot = repoRoot
 
@@ -131,13 +128,13 @@ func Run(args []string, stdout, stderr io.Writer, info BuildInfo) int {
 	case "run":
 		return runCommand(opts, remaining[1:], stdout, stderr, runner.Execute)
 	case "excerpt":
-		return excerptCommand(opts, remaining[1:], stdout, stderr)
+		return excerptCommand(opts, remaining[1:], stdout, stderr, info)
 	case "summarize":
 		return summarizeCommand(opts, remaining[1:], stdout, stderr)
 	case "clean":
 		return cleanCommand(opts, remaining[1:], stdout, stderr, time.Now().UTC())
 	case "runs":
-		return runsCommand(opts, remaining[1:], stdout, stderr)
+		return runsCommand(opts, remaining[1:], stdout, stderr, info)
 	case "config":
 		return configCommand(opts, remaining[1:], stdout, stderr)
 	case "rules":
@@ -154,6 +151,12 @@ func Run(args []string, stdout, stderr io.Writer, info BuildInfo) int {
 
 func parseGlobalOptions(args []string) (globalOptions, []string, error) {
 	var opts globalOptions
+	var parseErr error
+	recordError := func(err error) {
+		if parseErr == nil {
+			parseErr = err
+		}
+	}
 	remaining := make([]string, 0, len(args))
 	boundary := slices.Index(args, "--")
 	if boundary < 0 {
@@ -164,7 +167,8 @@ func parseGlobalOptions(args []string) (globalOptions, []string, error) {
 		name, inlineValue, hasInlineValue, known := parseGlobalOptionToken(arg)
 		if !known {
 			if removedName, removed := removedGlobalOptionName(arg); removed {
-				return opts, nil, fmt.Errorf("flag provided but not defined: -%s", removedName)
+				recordError(fmt.Errorf("flag provided but not defined: -%s", removedName))
+				continue
 			}
 			remaining = append(remaining, arg)
 			if commandOptionNeedsValue(arg) && i+1 < boundary {
@@ -175,11 +179,13 @@ func parseGlobalOptions(args []string) (globalOptions, []string, error) {
 		}
 		switch name {
 		case "json", "version":
+			opts.readForbidden = opts.readForbidden || name == "version"
 			value := true
 			if hasInlineValue {
 				parsed, err := strconv.ParseBool(inlineValue)
 				if err != nil {
-					return opts, nil, fmt.Errorf("invalid value %q for -%s", inlineValue, name)
+					recordError(fmt.Errorf("invalid value %q for -%s", inlineValue, name))
+					continue
 				}
 				value = parsed
 			}
@@ -189,10 +195,12 @@ func parseGlobalOptions(args []string) (globalOptions, []string, error) {
 				opts.ShowVersion = value
 			}
 		default:
+			opts.readForbidden = opts.readForbidden || name != "repo"
 			value := inlineValue
 			if !hasInlineValue {
 				if i+1 >= boundary {
-					return opts, nil, fmt.Errorf("flag needs an argument: -%s", name)
+					recordError(fmt.Errorf("flag needs an argument: -%s", name))
+					continue
 				}
 				i++
 				value = args[i]
@@ -215,9 +223,9 @@ func parseGlobalOptions(args []string) (globalOptions, []string, error) {
 		if optionName, _, found := strings.Cut(name, "="); found {
 			name = optionName
 		}
-		return opts, nil, fmt.Errorf("flag provided but not defined: -%s", name)
+		recordError(fmt.Errorf("flag provided but not defined: -%s", name))
 	}
-	return opts, remaining, nil
+	return opts, remaining, parseErr
 }
 
 func removedGlobalOptionName(arg string) (string, bool) {
@@ -245,7 +253,7 @@ func commandOptionNeedsValue(arg string) bool {
 		return false
 	}
 	switch trimmed {
-	case "tag", "parser", "summary", "failure", "older-than", "file", "reason", "rule", "log", "expect-span", "raw-log", "span", "timeout-sec", "sample":
+	case "tag", "parser", "summary", "failure", "older-than", "file", "reason", "rule", "log", "expect-span", "raw-log", "span", "timeout-sec", "sample", "attempt-id":
 		return true
 	default:
 		return false
@@ -935,36 +943,11 @@ func excerptContent(snapshot rawevidence.Snapshot, span model.RawSpan) (string, 
 }
 
 func signatureHashes(failures []model.Failure) []string {
-	out := make([]string, 0, len(failures))
-	for _, failure := range failures {
-		out = append(out, artifacts.SHA256([]byte(jsonDecodedText(failure.Signature))))
-	}
-	sort.Strings(out)
-	return out
-}
-
-// jsonDecodedText returns the text a JSON decoder reads back from summary.json:
-// encoding/json writes each invalid UTF-8 byte as one U+FFFD, so signature hashes
-// must hash that text to match decoded-summary consumers. Valid text is unchanged.
-func jsonDecodedText(text string) string {
-	if utf8.ValidString(text) {
-		return text
-	}
-	var b strings.Builder
-	// Ranging over a string yields one U+FFFD for each invalid byte.
-	for _, r := range text {
-		b.WriteRune(r)
-	}
-	return b.String()
+	return artifacts.FailureSignatureHashes(failures)
 }
 
 func warningSignatureHashes(warnings []model.Warning) []string {
-	out := make([]string, 0, len(warnings))
-	for _, warning := range warnings {
-		out = append(out, artifacts.SHA256([]byte(jsonDecodedText(warning.Signature))))
-	}
-	sort.Strings(out)
-	return out
+	return artifacts.WarningSignatureHashes(warnings)
 }
 
 func exitCodeFromResult(result runResult) int {
@@ -999,17 +982,8 @@ func printRunResult(w io.Writer, result runResult) {
 	}
 }
 
-func excerptCommand(opts globalOptions, args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("excerpt", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	var summaryPath string
-	fs.StringVar(&summaryPath, "summary", "", "summary path")
-	if err := fs.Parse(args); err != nil {
-		writeLine(stderr, err)
-		return int(model.ExitCodeConfigError)
-	}
-	rest := fs.Args()
-	if summaryPath == "" || len(rest) != 1 {
+func excerptFromSummary(opts globalOptions, summaryPath string, operands []string, stdout, stderr io.Writer) int {
+	if summaryPath == "" || len(operands) != 1 {
 		writeLine(stderr, "usage: gaori excerpt --summary <summary-path> <failure-id>")
 		return int(model.ExitCodeConfigError)
 	}
@@ -1032,7 +1006,7 @@ func excerptCommand(opts globalOptions, args []string, stdout, stderr io.Writer)
 		writeLine(stderr, err)
 		return int(model.ExitCodeConfigError)
 	}
-	failureID := rest[0]
+	failureID := operands[0]
 	for _, failure := range summary.Failures {
 		if failure.ID != failureID {
 			continue
@@ -1079,10 +1053,13 @@ func writeVersion(w io.Writer, info BuildInfo, jsonMode bool) {
 	version := info.displayVersion()
 	if jsonMode {
 		_ = json.NewEncoder(w).Encode(versionOutput{
-			Name:        info.Name,
-			Version:     version,
-			ReadSchemas: []readSchemaEntry{},
-			Errors:      observationErrorTable[:],
+			Name:    info.Name,
+			Version: version,
+			ReadSchemas: []readSchemaEntry{
+				{Command: "excerpt", Schema: excerptObservationSchema, Target: "repo", Remote: true, LocalFlags: []string{"--summary"}, LocalEffects: []string{"lock"}},
+				{Command: "runs show", Schema: runsShowObservationSchema, Target: "repo", Remote: true, LocalEffects: []string{"lock"}},
+			},
+			Errors: observationErrorTable[:],
 		})
 		return
 	}

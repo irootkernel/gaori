@@ -43,6 +43,11 @@ func TestParseGlobalOptionsDoesNotTreatPositionalOptionNamesAsFlags(t *testing.T
 
 func TestParseGlobalOptionsPreservesCommandValuesAndChildBoundary(t *testing.T) {
 	t.Parallel()
+	readOpts, readArgs, err := parseGlobalOptions([]string{"runs", "show", "--attempt-id", "--json", "--repo", "project", "--", "--config"})
+	if err != nil || readOpts.JSON || readOpts.readForbidden || readOpts.RepoRoot != "project" ||
+		!slices.Equal(readArgs, []string{"runs", "show", "--attempt-id", "--json", "--", "--config"}) {
+		t.Fatalf("read opts=%+v args=%v err=%v", readOpts, readArgs, err)
+	}
 	opts, remaining, err := parseGlobalOptions([]string{
 		"rules", "delete", "rule-1", "--reason", "--json", "--repo", "project",
 	})

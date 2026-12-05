@@ -26,8 +26,10 @@ gaori run --tag <tag> [--tag <tag> ...] -- <command...>
 gaori run [--parser <parser>] [--timeout-sec <seconds>] --tag <tag> [--tag <tag> ...] -- <command...>
 gaori summarize [--parser <parser>] [--tag <tag> ...] <raw-log>
 gaori excerpt --summary <summary-path> <failure-id>
+gaori excerpt [--attempt-id <uuid>] <native-id> <failure-id>
 gaori clean (--older-than <Nd> | --all) [--dry-run]
 gaori runs list [--tag <tag> ...] [--status <status>] [--limit <count>]
+gaori runs show [--attempt-id <uuid>] <native-id>
 gaori runs stats <command-id> [--git-revision <full-object-id>] [--include-dirty] [--limit <1..50>]
 gaori runs estimate <command-id> --elapsed-ms <1..86400000> [--git-revision <full-object-id>] [--include-dirty] [--limit <1..50>]
 gaori config check [--sample <raw-log>]
@@ -123,7 +125,7 @@ gaori --version
 gaori version --json
 ```
 
-Both human commands print `gaori v<version>`. `gaori version --json` and `gaori --version --json` return the same object with exactly `name`, `version`, `read_schemas`, and `errors`. The `version` string includes exactly one `v` prefix, including development versions such as `v0.1.20-dev.<sha12>`. The current handshake advertises `"read_schemas":[]` and the 14-entry [observation error table](architecture-decision-records/README.md#typed-errors-and-pre-dispatch-behavior), sorted by `code`.
+Both human commands print `gaori v<version>`. `gaori version --json` and `gaori --version --json` return the same object with exactly `name`, `version`, `read_schemas`, and `errors`. The `version` string includes exactly one `v` prefix, including development versions such as `v0.1.20-dev.<sha12>`. The handshake advertises `excerpt` and `runs show` in command order and the 14 observation errors in code order. See the [observation error table](architecture-decision-records/README.md#typed-errors-and-pre-dispatch-behavior).
 
 For deterministic automation, the bundled `scripts/gaori-toolchain` resolver uses this precedence:
 
@@ -359,6 +361,21 @@ Tags are rule selectors, not command selectors or automatic rule generators. The
 - Runs are reported newest first by run directory. `--limit <count>` truncates after selection and rejects a negative value. `--status` accepts exactly `passed`, `failed`, `timed_out`, `killed`, or `internal_error`. `--tag` may repeat and requires every named tag to be present on the run, matching rule tag selection.
 - `--json` emits `runs` and `skipped_runs`. Each run carries `run_dir`, `command_id`, `tags`, `status`, `exit_code`, `extractor_status`, `failure_count`, `updated_at`, `summary_markdown`, `summary_json`, and `status_json`. `failure_count` is the number of retained failure signatures in the status artifact.
 - Listing reports what evidence exists. It does not decide whether a check was required, whether a result is accepted, or whether evidence may be deleted.
+
+## Run-addressed observation
+
+The native ID is the timestamp directory name `YYYYMMDDTHHMMSS[-NNN...]` for a default standalone run or `scoped.<run-id>.<command-id>` for a scoped run. Both reads accept `--repo` and `--json`. `--run-id`, `--output-dir` and `--config` are invalid for these reads. The reader stays inside the selected worktree and run, excludes custom output directories and leaves raw logs unopened.
+
+```bash
+gaori --json runs show scoped.example-run.unit
+gaori excerpt scoped.example-run.unit F001
+```
+
+`runs show` returns verified terminal evidence or marker liveness (`running`, `abandoned`, `unknown`). Terminal rows carry `liveness: null`. Marker rows carry `status: null` and an empty failure list. An unlocked marker with an older terminal artifact is `abandoned`. Filesystems without supported advisory locks report `unknown` for a marker without matching status. `excerpt` verifies the selected failure's digest before returning text and requires terminal evidence.
+
+Use `--attempt-id <uuid>` to bind a read to the `attempt_id` returned by `runs show`. A different or missing legacy attempt yields exit `3` with `attempt_mismatch`. A locked publish window or a marker that keeps changing across one retry yields retryable `publish_in_progress`. Other exit `3` errors include `run_not_found`, `run_not_finished`, `failure_not_found`, `excerpt_unverified_legacy`, and `artifact_integrity_error`. Invalid requests exit `2`. In JSON mode these reads emit `gaori.runs-show/v1`, `gaori.excerpt/v1`, or `gaori.error/v1` on stdout. Diagnostics go to stderr.
+
+`excerpt --summary <path> <failure-id>` keeps its existing text, flat JSON and exit codes. Combining `--summary` with `--attempt-id` or with two operands is invalid. Local failure rows can carry absolute paths. `redaction_configured: false` reports an absence of configured patterns. See the [remote projection rules](integration-guide.md#run-addressed-observation).
 
 ## Historical statistics and estimates
 

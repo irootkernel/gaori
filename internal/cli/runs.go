@@ -15,7 +15,7 @@ import (
 	"github.com/irootkernel/gaori/internal/model"
 )
 
-const runsUsage = "usage: gaori runs <list|stats|estimate>"
+const runsUsage = "usage: gaori runs <list|show|stats|estimate>"
 const runsListUsage = "usage: gaori runs list [--tag <tag> ...] [--status <status>] [--limit <count>]"
 const runsStatsUsage = "usage: gaori runs stats <command-id> [--git-revision <full-object-id>] [--include-dirty] [--limit <1..50>]"
 const runsEstimateUsage = "usage: gaori runs estimate <command-id> --elapsed-ms <1..86400000> [--git-revision <full-object-id>] [--include-dirty] [--limit <1..50>]"
@@ -25,7 +25,7 @@ type runsListResult struct {
 	SkippedRuns int                    `json:"skipped_runs"`
 }
 
-func runsCommand(opts globalOptions, args []string, stdout, stderr io.Writer) int {
+func runsCommand(opts globalOptions, args []string, stdout, stderr io.Writer, info BuildInfo) int {
 	if len(args) == 0 {
 		writeLine(stderr, runsUsage)
 		return int(model.ExitCodeConfigError)
@@ -33,6 +33,8 @@ func runsCommand(opts globalOptions, args []string, stdout, stderr io.Writer) in
 	switch args[0] {
 	case "list":
 		return runsListCommand(opts, args[1:], stdout, stderr)
+	case "show":
+		return runsShowCommand(opts, args[1:], stdout, stderr, info)
 	case "stats":
 		return runsStatsCommand(opts, args[1:], stdout, stderr)
 	case "estimate":

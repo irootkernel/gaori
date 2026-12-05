@@ -37,8 +37,24 @@ func TestVersionJSONOutput(t *testing.T) {
 	}
 
 	payload := requireJSONFields(t, stdout.Bytes(), "name", "version", "read_schemas", "errors")
-	if string(payload["name"]) != `"gaori"` || string(payload["version"]) != `"v1.2.3"` || string(payload["read_schemas"]) != `[]` {
+	if string(payload["name"]) != `"gaori"` || string(payload["version"]) != `"v1.2.3"` {
 		t.Fatalf("unexpected version handshake: %s", &stdout)
+	}
+	var schemas []json.RawMessage
+	if err := json.Unmarshal(payload["read_schemas"], &schemas); err != nil || len(schemas) != 2 {
+		t.Fatalf("unexpected read_schemas: %s (%v)", payload["read_schemas"], err)
+	}
+	for i, expected := range []struct{ command, schema string }{{"excerpt", "gaori.excerpt/v1"}, {"runs show", "gaori.runs-show/v1"}} {
+		keys := []string{"command", "schema", "target", "remote", "local_effects"}
+		if i == 0 {
+			keys = append(keys, "local_flags")
+		}
+		fields := requireJSONFields(t, schemas[i], keys...)
+		if string(fields["command"]) != strconv.Quote(expected.command) || string(fields["schema"]) != strconv.Quote(expected.schema) ||
+			string(fields["target"]) != `"repo"` || string(fields["remote"]) != `true` || string(fields["local_effects"]) != `["lock"]` ||
+			i == 0 && string(fields["local_flags"]) != `["--summary"]` {
+			t.Fatalf("unexpected read declaration: %s", schemas[i])
+		}
 	}
 	want := []observationErrorEntry{
 		{"artifact_integrity_error", 3, "operator_repair", false},
