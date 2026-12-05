@@ -1,6 +1,8 @@
 package safety
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -61,6 +63,88 @@ func WriteFileWithin(rootPath, targetPath string, data []byte, perm os.FileMode)
 	}
 	defer closeWithError(&err, root)
 	return root.WriteFile(relative, data, perm)
+}
+
+// WriteFileAtomicWithin writes data to a same-directory hidden temporary file
+// named .<base>.tmp-<rand> inside os.Root and atomically renames it onto
+// targetPath. It rejects escaping ancestry and symbolic links at the
+// destination, and removes the temporary file best-effort on failure.
+func WriteFileAtomicWithin(rootPath, targetPath string, data []byte, perm os.FileMode) error {
+	return writeFileAtomicWithin(rootPath, targetPath, data, perm, nil)
+}
+
+func writeFileAtomicWithin(rootPath, targetPath string, data []byte, perm os.FileMode, beforeRename func(tmpRel string) error) (err error) {
+	targetAbs, err := filepath.Abs(targetPath)
+	if err != nil {
+		return err
+	}
+	base := filepath.Base(targetAbs)
+	if base == "" || base == "." || base == ".." || !filepath.IsLocal(base) {
+		return fmt.Errorf("invalid atomic target %q", targetPath)
+	}
+	root, relativeParent, err := openResolvedRoot(rootPath, filepath.Dir(targetAbs), false)
+	if err != nil {
+		return err
+	}
+	defer closeWithError(&err, root)
+
+	relativeTarget := filepath.Join(relativeParent, base)
+	if info, lstatErr := root.Lstat(relativeTarget); lstatErr == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("path %q is a symbolic link", targetPath)
+		}
+	} else if !errors.Is(lstatErr, fs.ErrNotExist) {
+		return lstatErr
+	}
+
+	var file *os.File
+	var tmpRel string
+	for range 8 {
+		var suffix [8]byte
+		if _, randErr := rand.Read(suffix[:]); randErr != nil {
+			return randErr
+		}
+		tmpName := fmt.Sprintf(".%s.tmp-%s", base, hex.EncodeToString(suffix[:]))
+		candidate := filepath.Join(relativeParent, tmpName)
+		opened, openErr := root.OpenFile(candidate, os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm)
+		if openErr != nil {
+			if errors.Is(openErr, fs.ErrExist) {
+				continue
+			}
+			return openErr
+		}
+		file = opened
+		tmpRel = candidate
+		break
+	}
+	if file == nil {
+		return fmt.Errorf("could not allocate temporary file for %q", targetPath)
+	}
+
+	cleanupTmp := func() {
+		_ = root.Remove(tmpRel)
+	}
+
+	n, writeErr := file.Write(data)
+	if writeErr == nil && n != len(data) {
+		writeErr = io.ErrShortWrite
+	}
+	closeErr := file.Close()
+	if writeErr != nil || closeErr != nil {
+		cleanupTmp()
+		return errors.Join(writeErr, closeErr)
+	}
+	if beforeRename != nil {
+		if hookErr := beforeRename(tmpRel); hookErr != nil {
+			cleanupTmp()
+			return hookErr
+		}
+	}
+	if renameErr := root.Rename(tmpRel, relativeTarget); renameErr != nil {
+		cleanupTmp()
+		return renameErr
+	}
+	return nil
 }
 
 func OpenFileWithin(rootPath, targetPath string, flag int, perm os.FileMode) (*os.File, error) {

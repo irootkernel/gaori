@@ -4,6 +4,10 @@ This file records concise shipped outcomes and the planned next stable release. 
 
 ## v0.1.21 - Unreleased
 
+### Added
+
+- Publish derived run and `summarize` artifacts atomically in strict order (`excerpts/*.log` -> `summary.md` -> `summary.json` -> `status.json`) through same-directory hidden temporary files and atomic renames inside `os.Root`, and emit a per-execution `attempt_id` in `summary.json` and `status.json` outside the ten `status_hash` inputs while keeping legacy artifacts readable without backfill.
+
 ### Changed
 
 - Pin development and release-helper runtimes through one version manifest and explicit local setup and upgrade commands;

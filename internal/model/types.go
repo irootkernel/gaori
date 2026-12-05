@@ -156,6 +156,7 @@ type Warning struct {
 
 type RunMetadata struct {
 	CommandID   string    `json:"command_id"`
+	AttemptID   string    `json:"attempt_id,omitempty"`
 	Tags        []string  `json:"tags"`
 	Parser      string    `json:"parser"`
 	CommandArgv []string  `json:"command_argv"`
@@ -170,6 +171,7 @@ type RunMetadata struct {
 type Summary struct {
 	Status            RunStatus       `json:"status"`
 	CommandID         string          `json:"command_id"`
+	AttemptID         string          `json:"attempt_id,omitempty"`
 	Tags              []string        `json:"tags"`
 	Parser            string          `json:"parser"`
 	CommandArgv       []string        `json:"command_argv"`
@@ -193,6 +195,7 @@ type Summary struct {
 type Status struct {
 	Status            RunStatus       `json:"status"`
 	CommandID         string          `json:"command_id"`
+	AttemptID         string          `json:"attempt_id,omitempty"`
 	Tags              []string        `json:"tags"`
 	ExitCode          int             `json:"exit_code"`
 	ExtractorStatus   ExtractorStatus `json:"extractor_status"`

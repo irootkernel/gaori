@@ -49,10 +49,10 @@ CLI
  │   ├─ Noise Filter
  │   └─ Redactor
  ├─ Artifact Writer
- │   ├─ summary.json
+ │   ├─ excerpts/*.log
  │   ├─ summary.md
- │   ├─ status.json
- │   └─ excerpts/*.log
+ │   ├─ summary.json
+ │   └─ status.json
  ├─ Cleanup Engine
  │   ├─ Completed-run selector
  │   ├─ Contained tree inspector
@@ -85,7 +85,7 @@ CLI
 6. Runner executes the command in the selected working directory and streams stdout/stderr into the raw log.
 7. CLI closes and validates the contained raw log, then the extraction engine processes the complete raw text with the selected parser plus project rules: the captured snapshot when it already holds the whole stream, otherwise a rooted reread of the raw artifact verified against the streaming byte count and digest.
 8. Redactor and noise filters shape surfaced artifacts; the artifact layer retains bounded deterministic failure/warning prefixes that fit both summary formats.
-9. Artifact writer writes excerpts only for retained failures, then summary JSON, summary Markdown, and status JSON.
+9. Artifact writer publishes excerpts only for retained failures, then summary Markdown, summary JSON, and status JSON in that strict order, writing each through a same-directory hidden temporary file (`.<name>.tmp-<rand>`) and atomically renaming it inside `os.Root`.
 10. CLI exits with the underlying test command status or a documented Gaori internal error code.
 ```
 
@@ -117,7 +117,7 @@ When `--parser` is omitted, step 2 selects `generic`. A specialized parser does 
 5. Artifact writer reserves a standalone run directory, or uses the fixed `--run-id` layout, and copies the original raw bytes into it.
 6. Extraction engine applies the selected parser plus exact-parser, all-tag matching project rules to the copied evidence.
 7. Redactor and noise filters shape surfaced artifacts; the artifact layer retains bounded deterministic failure/warning prefixes that fit both summary formats.
-8. Artifact writer writes excerpts only for retained failures, then summary JSON, summary Markdown, and status JSON in the same artifact layout.
+8. Artifact writer publishes excerpts only for retained failures, then summary Markdown, summary JSON, and status JSON in the same artifact layout and strict atomic order (`excerpts/*.log` -> `summary.md` -> `summary.json` -> `status.json`) through same-directory hidden temporary files and atomic renames inside `os.Root`.
 9. CLI exits `0` when summarization succeeds because no test command was executed in this mode.
 ```
 
@@ -197,7 +197,9 @@ MCP replies, redacted excerpts and finished-await stability.
 behavior: an unsuccessful new raw stage leaves older derived bytes unchanged,
 so artifact presence cannot prove completion of that attempt.
 `TestLaterArtifactFailurePreservesPartialMaterialization` verifies that later
-Markdown/status failures retain preceding writes and artifact error precedence;
+Markdown, summary JSON, and status failures retain preceding writes in strict
+publication order (`excerpts/*.log` -> `summary.md` -> `summary.json` -> `status.json`)
+with artifact error precedence and temporary-file cleanup;
 materialization is not a rollback transaction.
 
 `TestExecuteReturnsBoundedEvidenceAndFullDigest` checks retained runner state
@@ -273,7 +275,7 @@ and verified at materialization, so analysis memory grows with input size.
 3. On successful raw close and containment validation, pass the immutable digest/window metadata into materialization. If the window does not hold the whole stream, reread the complete raw artifact once and verify its byte count and digest (FLOG-009).
 4. Parse the complete raw text with zero origins; translate selected spans to absolute raw coordinates at one defined boundary.
 5. Apply the existing redaction, noise filtering, retained-prefix selection, and output bounds. Resolve each retained excerpt against the same analysis text with checked origin conversion.
-6. Publish the existing excerpts, summaries, and status in their existing order. The terminal MCP snapshot retains the usual compact result, not a raw capture buffer.
+6. Publish excerpts, `summary.md`, `summary.json`, and `status.json` in that strict order via same-directory hidden temporary files (`.<name>.tmp-<rand>`) and atomic renames inside `os.Root`, echoing a per-execution `attempt_id` in `summary.json` and `status.json`. The terminal MCP snapshot retains the usual compact result, not a raw capture buffer.
 
 ### Existing-log path
 
@@ -515,6 +517,7 @@ The summary JSON should be stable enough for downstream tools while remaining im
 ```yaml
 status: failed | passed | timed_out | killed | internal_error
 command_id: unit
+attempt_id: 550e8400-e29b-41d4-a716-446655440000
 tags:
   - go
   - unit
@@ -558,7 +561,7 @@ warnings:
       end_line: 718
 ```
 
-`failure_count` and `warning_count` are the lengths of the retained arrays. After redaction and noise filtering, Gaori keeps the first 50 records of each kind. If either rendered summary file would exceed 64 KiB, including the final JSON newline, Gaori retains the largest fitting failure prefix first and uses the remaining budget for the largest warning prefix. The corresponding truncation field becomes `true`, `extractor_status` becomes `degraded`, and only retained failures receive excerpt files. A truncation field of `false` means no records of that kind were omitted by these summary budgets.
+`failure_count` and `warning_count` are the lengths of the retained arrays. After redaction and noise filtering, Gaori keeps the first 50 records of each kind. If either rendered summary file would exceed 64 KiB, including the final JSON newline, Gaori retains the largest fitting failure prefix first and uses the remaining budget for the largest warning prefix. The corresponding truncation field becomes `true`, `extractor_status` becomes `degraded`, and only retained failures receive excerpt files. A truncation field of `false` means no records of that kind were omitted by these summary budgets. `attempt_id` is a random per-execution lowercase UUIDv4 echoed identically in `summary.json` and `status.json` for every run and `summarize` execution; it stays outside the `status_hash` inputs, and legacy artifacts written without `attempt_id` remain readable without backfill.
 
 ## Console JSON contract
 
@@ -571,6 +574,7 @@ Status JSON is for no-agent polling and should be compact:
 ```yaml
 status: failed | passed | timed_out | killed | internal_error
 command_id: unit
+attempt_id: 550e8400-e29b-41d4-a716-446655440000
 tags:
   - go
   - unit
@@ -603,7 +607,7 @@ No-agent watchers should suppress duplicate notifications by hashing exactly thi
 9. `summary_path`
 10. `raw_log_path`
 
-Other fields may be present for convenience, but watcher compatibility is defined by the field set above.
+Other fields (including `attempt_id`) may be present for convenience or attempt correlation, but watcher compatibility is defined strictly by the ten ordered fields above so unchanged evidence produces an identical `status_hash`. Legacy completed artifacts without `attempt_id` remain readable without backfill.
 
 ## Failure and degraded extraction policy
 

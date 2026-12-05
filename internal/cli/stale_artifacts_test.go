@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/irootkernel/gaori/internal/artifacts"
@@ -146,7 +147,8 @@ func readDerivedFiles(t *testing.T, base, rawPath string) map[string][]byte {
 
 func TestLaterArtifactFailurePreservesPartialMaterialization(t *testing.T) {
 	t.Parallel()
-	for _, blocked := range []string{"markdown", "status"} {
+	// Strict publication order: excerpts/*.log -> summary.md -> summary.json -> status.json.
+	for _, blocked := range []string{"markdown", "summary", "status"} {
 		t.Run(blocked, func(t *testing.T) {
 			t.Parallel()
 			repo := t.TempDir()
@@ -154,11 +156,16 @@ func TestLaterArtifactFailurePreservesPartialMaterialization(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			obstruction := paths.SummaryMD
-			if blocked == "status" {
+			var obstruction string
+			switch blocked {
+			case "markdown":
+				obstruction = paths.SummaryMD
+			case "summary":
+				obstruction = paths.SummaryJSON
+			case "status":
 				obstruction = paths.StatusJSON
 			}
-			if err := os.Mkdir(obstruction, 0700); err != nil {
+			if err := os.Mkdir(obstruction, 0o700); err != nil {
 				t.Fatal(err)
 			}
 			raw := []byte("TypeError: preserved\nsrc/file.go:9\n")
@@ -166,7 +173,11 @@ func TestLaterArtifactFailurePreservesPartialMaterialization(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			output := model.RunOutput{Metadata: model.RunMetadata{CommandID: "unit", Parser: "generic", Tags: []string{"unit"}, ExitCode: 7}, Status: model.RunStatusFailed, Evidence: capturedTestEvidence(t, raw)}
+			output := model.RunOutput{
+				Metadata: model.RunMetadata{CommandID: "unit", Parser: "generic", Tags: []string{"unit"}, ExitCode: 7},
+				Status:   model.RunStatusFailed,
+				Evidence: capturedTestEvidence(t, raw),
+			}
 			_, err = materializeArtifacts(model.RunRequest{RepoRoot: repo}, model.Config{}, paths, hash, artifacts.Rel(repo, paths.RawLogPath), output, nil, materializationExecutedCommand)
 			if model.ExitCodeFor(err) != int(model.ExitCodeArtifactError) {
 				t.Fatalf("artifact failure lost precedence: %v", err)
@@ -175,20 +186,46 @@ func TestLaterArtifactFailurePreservesPartialMaterialization(t *testing.T) {
 			if err != nil || !bytes.Equal(preserved, raw) {
 				t.Fatalf("raw changed: %v", err)
 			}
-			var summary model.Summary
-			readJSONArtifact(t, paths.SummaryJSON, &summary)
-			if summary.Status != model.RunStatusFailed || summary.ExitCode != 7 || len(summary.Failures) != 1 {
-				t.Fatalf("prior materialization lost command truth: %+v", summary)
+			// Excerpts are always published first.
+			if _, err := os.Stat(filepath.Join(paths.ExcerptsDir, "F001.log")); err != nil {
+				t.Fatalf("excerpt missing before %s failure: %v", blocked, err)
 			}
-			if _, err := os.Stat(filepath.Join(paths.BaseDir, summary.Failures[0].Excerpt)); err != nil {
-				t.Fatal(err)
-			}
-			if blocked == "status" {
+			switch blocked {
+			case "markdown":
+				if _, err := os.Stat(paths.SummaryJSON); !os.IsNotExist(err) {
+					t.Fatalf("summary.json published after markdown failure: %v", err)
+				}
+				if _, err := os.Stat(paths.StatusJSON); !os.IsNotExist(err) {
+					t.Fatalf("status.json published after markdown failure: %v", err)
+				}
+			case "summary":
 				if _, err := os.Stat(paths.SummaryMD); err != nil {
+					t.Fatalf("summary.md missing before summary.json failure: %v", err)
+				}
+				if _, err := os.Stat(paths.StatusJSON); !os.IsNotExist(err) {
+					t.Fatalf("status.json published after summary.json failure: %v", err)
+				}
+			case "status":
+				if _, err := os.Stat(paths.SummaryMD); err != nil {
+					t.Fatalf("summary.md missing before status.json failure: %v", err)
+				}
+				var summary model.Summary
+				readJSONArtifact(t, paths.SummaryJSON, &summary)
+				if summary.Status != model.RunStatusFailed || summary.ExitCode != 7 || len(summary.Failures) != 1 || summary.AttemptID == "" {
+					t.Fatalf("prior materialization lost command truth or attempt_id: %+v", summary)
+				}
+			}
+			// Atomic writer must clean up any hidden temp files on failure.
+			for _, dir := range []string{paths.BaseDir, paths.ExcerptsDir} {
+				entries, err := os.ReadDir(dir)
+				if err != nil {
 					t.Fatal(err)
 				}
-			} else if _, err := os.Stat(paths.StatusJSON); !os.IsNotExist(err) {
-				t.Fatalf("status published after markdown failure: %v", err)
+				for _, entry := range entries {
+					if strings.HasPrefix(entry.Name(), ".") && strings.Contains(entry.Name(), ".tmp-") {
+						t.Fatalf("stray temp file remained after %s failure: %s", blocked, entry.Name())
+					}
+				}
 			}
 		})
 	}

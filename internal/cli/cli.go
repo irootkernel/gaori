@@ -468,6 +468,10 @@ func executeRunContext(ctx context.Context, req model.RunRequest, execute comman
 	if err != nil {
 		return runResult{}, 0, err
 	}
+	attemptID, err := artifacts.NewAttemptID()
+	if err != nil {
+		return runResult{}, 0, err
+	}
 	rawFile, err := artifacts.OpenRawLog(paths)
 	if err != nil {
 		return runResult{}, 0, err
@@ -489,6 +493,7 @@ func executeRunContext(ctx context.Context, req model.RunRequest, execute comman
 	if observe.phase != nil {
 		observe.phase(executionPhaseMaterializing)
 	}
+	runOutput.Metadata.AttemptID = attemptID
 	rawSHA := "sha256:" + runOutput.Evidence.SHA256
 	relRaw := artifacts.Rel(req.RepoRoot, paths.RawLogPath)
 
@@ -560,9 +565,14 @@ func executeSummarizeWithIO(req model.RunRequest, rawLogArg string, files import
 	if failed {
 		status, exitCode = model.RunStatusFailed, 1
 	}
+	attemptID, err := artifacts.NewAttemptID()
+	if err != nil {
+		return runResult{}, 0, err
+	}
 	runOutput := model.RunOutput{
 		Metadata: model.RunMetadata{
 			CommandID:   commandID,
+			AttemptID:   attemptID,
 			Tags:        tags,
 			Parser:      parser,
 			CommandArgv: []string{},
@@ -601,6 +611,13 @@ func materializeArtifactsWithExtractor(req model.RunRequest, cfg model.Config, p
 		}
 	}
 	metadata := runOutput.Metadata
+	if metadata.AttemptID == "" {
+		attemptID, err := artifacts.NewAttemptID()
+		if err != nil {
+			return runResult{}, err
+		}
+		metadata.AttemptID = attemptID
+	}
 	redactor, err := safety.NewRedactor(cfg.Redaction.Patterns)
 	if err != nil {
 		return runResult{}, err
@@ -609,6 +626,7 @@ func materializeArtifactsWithExtractor(req model.RunRequest, cfg model.Config, p
 	summary := model.Summary{
 		Status:          runOutput.Status,
 		CommandID:       metadata.CommandID,
+		AttemptID:       metadata.AttemptID,
 		Tags:            slices.Clone(metadata.Tags),
 		Parser:          metadata.Parser,
 		CommandArgv:     slices.Clone(metadata.CommandArgv),
@@ -634,16 +652,17 @@ func materializeArtifactsWithExtractor(req model.RunRequest, cfg model.Config, p
 	if err != nil {
 		return runResult{}, err
 	}
-	summarySHA, err := artifacts.WriteSummaryJSON(paths, summary)
-	if err != nil {
+	if err := artifacts.WriteSummaryMarkdown(paths, summary); err != nil {
 		return runResult{}, err
 	}
-	if err := artifacts.WriteSummaryMarkdown(paths, summary); err != nil {
+	summarySHA, err := artifacts.WriteSummaryJSON(paths, summary)
+	if err != nil {
 		return runResult{}, err
 	}
 	statusDoc := model.Status{
 		Status:            runOutput.Status,
 		CommandID:         summary.CommandID,
+		AttemptID:         summary.AttemptID,
 		Tags:              slices.Clone(summary.Tags),
 		ExitCode:          metadata.ExitCode,
 		ExtractorStatus:   summary.ExtractorStatus,

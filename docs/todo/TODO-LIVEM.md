@@ -4,9 +4,9 @@
 - Owner: Gaori team
 - Sequence: `LIVEM-001 -> LIVEM-002 -> LIVEM-003`
 - Related epics: [`OBSRV`](TODO-OBSRV.md) reads the marker; [`CTXRF`](TODO-CTXRF.md) adds context refs to it
-- Recorded identifiers: [`ADR-0024`](../architecture-decision-records/README.md#adr-0024-live-running-marker-and-attempt-bound-atomic-publication) (Accepted on 2026-12-05) and planned `GAORI-REQ-RQLIV-001` through `GAORI-REQ-RQLIV-007` in [docs/specs/README.md](../specs/README.md#rqliv-live-running-marker-and-attempt-bound-publication), both recorded by `LIVEM-001`
+- Recorded identifiers: [`ADR-0024`](../architecture-decision-records/README.md#adr-0024-live-running-marker-and-attempt-bound-atomic-publication) (Accepted on 2026-12-05) and `GAORI-REQ-RQLIV-001` through `GAORI-REQ-RQLIV-007` in [docs/specs/README.md](../specs/README.md#rqliv-live-running-marker-and-attempt-bound-publication) (`RQLIV-001` and `RQLIV-002` implemented in `LIVEM-002`; `RQLIV-003`–`007` planned for `LIVEM-003`)
 
-`LIVEM-001` is complete (accepted `ADR-0024` and planned `RQLIV` requirements are recorded). This dossier remains planning and delivery guidance for `LIVEM-002` and `LIVEM-003`; it does not change current binary behavior until those implementation tasks land.
+`LIVEM-001` and `LIVEM-002` are complete (`ADR-0024` is accepted, and atomic ordered publication plus `attempt_id` are implemented and verified under `GAORI-REQ-RQLIV-001` and `GAORI-REQ-RQLIV-002`). This dossier remains planning and delivery guidance for `LIVEM-003`; running-marker behavior does not activate until `LIVEM-003` lands.
 
 ## Scope source
 
@@ -87,11 +87,9 @@ The marker holds bounded, redacted start metadata only: `attempt_id`, `command_i
 
 Completed on 2026-12-05: recorded accepted [`ADR-0024`](../architecture-decision-records/README.md#adr-0024-live-running-marker-and-attempt-bound-atomic-publication) (with Master's acceptance of the design decisions) and planned `GAORI-REQ-RQLIV-001` through `GAORI-REQ-RQLIV-007` in the [specifications](../specs/README.md#rqliv-live-running-marker-and-attempt-bound-publication), settled R4-06 and R4-07 in `ADR-0024`, narrowly amended the "does not persist running state" clause of [ADR-0012](../architecture-decision-records/README.md#adr-0012-mcp-live-state-is-session-local-and-asynchronous) and the matching live-progress context statement and summary-only Git-provenance clause of [ADR-0020](../architecture-decision-records/README.md#adr-0020-artifact-derived-executable-calculations-power-run-status-insights), and added non-amending cross-references in [ADR-0016](../architecture-decision-records/README.md#adr-0016-finished-on-disk-evidence-is-readable-through-mcp-live-state-stays-session-local), [ADR-0018](../architecture-decision-records/README.md#adr-0018-terminal-await-reduces-model-driven-polling-without-adding-durable-execution), and `GAORI-REQ-RQMCP-006`. Binary behavior and current-behavior documents remain unchanged until `LIVEM-002` and `LIVEM-003`.
 
-### `LIVEM-002`
+### `LIVEM-002` (Done)
 
-Implement atomic, ordered multi-file publication with hidden temporary names, and add `attempt_id` to `status.json` and `summary.json`. Keep the ten `status_hash` inputs of [ADR-0005](../architecture-decision-records/README.md#adr-0005-status-json-is-the-watcher-boundary) and `GAORI-REQ-RQWAT-002` unchanged, keep legacy artifacts without `attempt_id` readable without backfill, and synchronize the `status.json` / `summary.json` JSON contract and publication order in [docs/architecture/README.md](../architecture/README.md) in the same change (required by `AGENTS.md` and `e2e/documented_workflow_e2e_test.go`).
-
-Verify with focused artifact tests for order, temporary-name exclusion from cleanup and listing, containment and symlink safety, an unchanged `status_hash` for unchanged evidence, legacy readability, and concurrent-reader checks that never observe a partial document. Then run integration and E2E coverage for configured, ad-hoc and MCP-started runs and for `summarize`.
+Completed: implemented rooted atomic writes (`safety.WriteFileAtomicWithin` using same-directory hidden temporary files `.<name>.tmp-<rand>` and atomic renames inside `os.Root`), strict publication order (`excerpts/*.log` -> `summary.md` -> `summary.json` -> `status.json`), and per-execution `attempt_id` in `summary.json` and `status.json` outside the ten `status_hash` inputs while keeping legacy artifacts readable without backfill; synchronized `docs/architecture/README.md`, `docs/specs/README.md`, `docs/requirements-test-matrix.md`, `docs/roadmap/README.md`, and `CHANGELOG.md` and verified across unit, integration, and built-binary E2E coverage.
 
 ### `LIVEM-003`
 

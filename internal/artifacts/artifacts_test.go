@@ -7,7 +7,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -651,4 +654,274 @@ func writeTestRawLog(paths model.ArtifactPaths, raw []byte) (string, error) {
 		return "", closeErr
 	}
 	return fmt.Sprintf("sha256:%x", sha256.Sum256(raw)), nil
+}
+
+func TestNewAttemptIDFormatAndUniqueness(t *testing.T) {
+	t.Parallel()
+	pattern := regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+	seen := make(map[string]bool, 32)
+	for range 32 {
+		id, err := NewAttemptID()
+		if err != nil {
+			t.Fatalf("NewAttemptID failed: %v", err)
+		}
+		if !pattern.MatchString(id) {
+			t.Fatalf("unexpected attempt_id format %q", id)
+		}
+		if seen[id] {
+			t.Fatalf("duplicate attempt_id %q", id)
+		}
+		seen[id] = true
+	}
+}
+
+func TestComputeStatusHashIgnoresAttemptID(t *testing.T) {
+	t.Parallel()
+	base := model.Status{
+		CommandID:         "unit",
+		Tags:              []string{"go", "unit"},
+		Status:            model.RunStatusFailed,
+		ExitCode:          1,
+		ExtractorStatus:   model.ExtractorStatusPrecise,
+		RawLogSHA256:      "sha256:raw",
+		FailureSignatures: []string{"sha256:f1"},
+		WarningSignatures: []string{"sha256:w1"},
+		SummaryPath:       ".gaori/runs/scoped/r1/artifacts/test/unit.summary.json",
+		RawLogPath:        ".gaori/runs/scoped/r1/artifacts/test/unit.raw.log",
+	}
+	withoutAttempt := ComputeStatusHash(base)
+
+	first := base
+	first.AttemptID = "11111111-1111-4111-8111-111111111111"
+	second := base
+	second.AttemptID = "22222222-2222-4222-9222-222222222222"
+
+	if got := ComputeStatusHash(first); got != withoutAttempt {
+		t.Fatalf("status_hash changed when attempt_id was added: got %q want %q", got, withoutAttempt)
+	}
+	if got := ComputeStatusHash(second); got != withoutAttempt {
+		t.Fatalf("status_hash changed when attempt_id differed: got %q want %q", got, withoutAttempt)
+	}
+}
+
+func TestAtomicArtifactPublicationNeverExposesPartialReads(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	paths, err := PreparePaths(repo, "", "concurrent", "unit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	excerptPath := filepath.Join(paths.ExcerptsDir, "F001.log")
+
+	makeVariant := func(attemptID, marker string, padLen int) (string, model.Summary, model.Status) {
+		excerpt := fmt.Sprintf("START:%s:%s:END\n", marker, strings.Repeat(marker, padLen))
+		summary := model.Summary{
+			Status:          model.RunStatusFailed,
+			CommandID:       "unit",
+			AttemptID:       attemptID,
+			Tags:            []string{"unit"},
+			Parser:          "generic",
+			CommandArgv:     []string{"go", "test", "./..."},
+			ExitCode:        1,
+			StartedAt:       time.Date(2026, time.December, 5, 10, 0, 0, 0, time.UTC),
+			EndedAt:         time.Date(2026, time.December, 5, 10, 0, 1, 0, time.UTC),
+			DurationMS:      1000,
+			RawLog:          Rel(repo, paths.RawLogPath),
+			RawLogSHA256:    "sha256:raw-" + marker,
+			ExtractorStatus: model.ExtractorStatusPrecise,
+			FailureCount:    1,
+			Failures: []model.Failure{{
+				ID:        "F001",
+				Kind:      "test_failure",
+				Signature: fmt.Sprintf("SIG:%s:%s:DONE", marker, strings.Repeat(marker, padLen)),
+				Excerpt:   "excerpts/F001.log",
+			}},
+			Warnings: []model.Warning{},
+		}
+		status := model.Status{
+			Status:            model.RunStatusFailed,
+			CommandID:         "unit",
+			AttemptID:         attemptID,
+			Tags:              []string{"unit"},
+			ExitCode:          1,
+			ExtractorStatus:   model.ExtractorStatusPrecise,
+			SummaryPath:       Rel(repo, paths.SummaryJSON),
+			RawLogPath:        Rel(repo, paths.RawLogPath),
+			RawLogSHA256:      summary.RawLogSHA256,
+			FailureSignatures: []string{"sha256:" + marker},
+			WarningSignatures: []string{},
+			UpdatedAt:         summary.EndedAt,
+		}
+		status.StatusHash = ComputeStatusHash(status)
+		return excerpt, summary, status
+	}
+
+	excerptA, summaryA, statusA := makeVariant("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "A", 16)
+	excerptB, summaryB, statusB := makeVariant("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "B", 2048)
+
+	publish := func(excerpt string, summary model.Summary, status model.Status) error {
+		if err := WriteExcerpt(paths, excerptPath, excerpt); err != nil {
+			return err
+		}
+		if err := WriteSummaryMarkdown(paths, summary); err != nil {
+			return err
+		}
+		summarySHA, err := WriteSummaryJSON(paths, summary)
+		if err != nil {
+			return err
+		}
+		status.SummarySHA256 = summarySHA
+		return WriteStatusJSON(paths, status)
+	}
+	if err := publish(excerptA, summaryA, statusA); err != nil {
+		t.Fatalf("seed publish failed: %v", err)
+	}
+	beforeStatusInfo, err := os.Stat(paths.StatusJSON)
+	if err != nil {
+		t.Fatalf("stat seeded status.json: %v", err)
+	}
+	beforeSummaryInfo, err := os.Stat(paths.SummaryJSON)
+	if err != nil {
+		t.Fatalf("stat seeded summary.json: %v", err)
+	}
+	if err := publish(excerptB, summaryB, statusB); err != nil {
+		t.Fatalf("republish B failed: %v", err)
+	}
+	afterStatusInfo, err := os.Stat(paths.StatusJSON)
+	if err != nil {
+		t.Fatalf("stat republished status.json: %v", err)
+	}
+	afterSummaryInfo, err := os.Stat(paths.SummaryJSON)
+	if err != nil {
+		t.Fatalf("stat republished summary.json: %v", err)
+	}
+	if os.SameFile(beforeStatusInfo, afterStatusInfo) {
+		t.Fatal("status.json was overwritten in place instead of atomically renamed")
+	}
+	if os.SameFile(beforeSummaryInfo, afterSummaryInfo) {
+		t.Fatal("summary.json was overwritten in place instead of atomically renamed")
+	}
+
+	var done atomic.Bool
+	var readCycles atomic.Int64
+	var seenA, seenB atomic.Bool
+	var errMu sync.Mutex
+	var firstErr error
+	recordErr := func(err error) {
+		errMu.Lock()
+		if firstErr == nil {
+			firstErr = err
+		}
+		errMu.Unlock()
+	}
+
+	const readers = 4
+	var wg sync.WaitGroup
+	for range readers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for !done.Load() {
+				if data, err := os.ReadFile(excerptPath); err != nil {
+					recordErr(fmt.Errorf("read excerpt: %w", err))
+					return
+				} else if string(data) != excerptA && string(data) != excerptB {
+					recordErr(fmt.Errorf("observed torn excerpt of length %d", len(data)))
+					return
+				}
+
+				if data, err := os.ReadFile(paths.SummaryMD); err != nil {
+					recordErr(fmt.Errorf("read summary.md: %w", err))
+					return
+				} else if !strings.HasPrefix(string(data), "# Gaori Summary: unit\n") || !strings.HasSuffix(string(data), "Extraction rules only summarize evidence.\n") {
+					recordErr(fmt.Errorf("observed partial summary.md of length %d", len(data)))
+					return
+				}
+
+				if data, err := os.ReadFile(paths.SummaryJSON); err != nil {
+					recordErr(fmt.Errorf("read summary.json: %w", err))
+					return
+				} else {
+					var s model.Summary
+					if err := json.Unmarshal(data, &s); err != nil {
+						recordErr(fmt.Errorf("observed invalid summary.json: %w", err))
+						return
+					}
+					if (s.AttemptID != summaryA.AttemptID || s.RawLogSHA256 != summaryA.RawLogSHA256) &&
+						(s.AttemptID != summaryB.AttemptID || s.RawLogSHA256 != summaryB.RawLogSHA256) {
+						recordErr(fmt.Errorf("observed mixed summary.json: %+v", s))
+						return
+					}
+				}
+
+				if data, err := os.ReadFile(paths.StatusJSON); err != nil {
+					recordErr(fmt.Errorf("read status.json: %w", err))
+					return
+				} else {
+					var st model.Status
+					if err := json.Unmarshal(data, &st); err != nil {
+						recordErr(fmt.Errorf("observed invalid status.json: %w", err))
+						return
+					}
+					switch st.AttemptID {
+					case statusA.AttemptID:
+						if st.StatusHash != statusA.StatusHash {
+							recordErr(fmt.Errorf("observed mixed status.json: %+v", st))
+							return
+						}
+						seenA.Store(true)
+					case statusB.AttemptID:
+						if st.StatusHash != statusB.StatusHash {
+							recordErr(fmt.Errorf("observed mixed status.json: %+v", st))
+							return
+						}
+						seenB.Store(true)
+					default:
+						recordErr(fmt.Errorf("observed unexpected status.json attempt_id: %+v", st))
+						return
+					}
+				}
+				readCycles.Add(1)
+			}
+		}()
+	}
+
+	for i := range 60 {
+		if i%2 == 0 {
+			if err := publish(excerptA, summaryA, statusA); err != nil {
+				done.Store(true)
+				wg.Wait()
+				t.Fatalf("publish A failed: %v", err)
+			}
+		} else {
+			if err := publish(excerptB, summaryB, statusB); err != nil {
+				done.Store(true)
+				wg.Wait()
+				t.Fatalf("publish B failed: %v", err)
+			}
+		}
+	}
+	done.Store(true)
+	wg.Wait()
+
+	if firstErr != nil {
+		t.Fatal(firstErr)
+	}
+	if readCycles.Load() == 0 {
+		t.Fatal("concurrent readers completed zero read cycles")
+	}
+	if !seenA.Load() || !seenB.Load() {
+		t.Fatalf("expected concurrent readers to observe both variants (seenA=%v, seenB=%v, cycles=%d)", seenA.Load(), seenB.Load(), readCycles.Load())
+	}
+	for _, dir := range []string{paths.BaseDir, paths.ExcerptsDir} {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range entries {
+			if strings.HasPrefix(entry.Name(), ".") && strings.Contains(entry.Name(), ".tmp-") {
+				t.Fatalf("stray temp file left in %s: %s", dir, entry.Name())
+			}
+		}
+	}
 }

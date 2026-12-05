@@ -129,5 +129,7 @@ not part of ordinary `make test`. The roadmap links the completed epic's canonic
 | `GAORI-REQ-RQHAR-005` | `TestBinaryExtractionContracts`; CLI extraction contract tests |
 | `GAORI-REQ-RQHAR-006` | `TestDocumentedCLIWorkflowAgainstFreshFixture`; toolchain script E2E tests |
 | `GAORI-REQ-RQHAR-007` | `make test`; focused binary containment, signal, collision, extraction, install, and workflow E2E tests |
+| `GAORI-REQ-RQLIV-001` | `TestWriteFileAtomicWithinUsesHiddenTempAndCleansUpOnFault`; `TestWriteFileAtomicWithinRejectsSymlinksAndEscapes`; `TestAtomicArtifactPublicationNeverExposesPartialReads`; `TestCleanStandaloneExcludesHiddenTempFilesFromCompletion`; `TestListStandaloneExcludesHiddenTempFilesAndReadsLegacyWithoutAttemptID`; `TestLaterArtifactFailurePreservesPartialMaterialization`; `TestBinaryAtomicPublicationAndAttemptIDAcrossEntrypoints` |
+| `GAORI-REQ-RQLIV-002` | `TestNewAttemptIDFormatAndUniqueness`; `TestComputeStatusHashIgnoresAttemptID`; `TestListStandaloneExcludesHiddenTempFilesAndReadsLegacyWithoutAttemptID`; `TestExecutionAndSummarizeEmitMatchingAttemptIDAcrossModes`; `TestLegacyArtifactsWithoutAttemptIDRemainReadableAcrossConsumers`; `TestArchitectureJSONContractExamplesMatchFreshRunArtifacts`; `TestBinaryAtomicPublicationAndAttemptIDAcrossEntrypoints` |
 
 The matrix is traceability evidence, not acceptance authority. Command exit status and the artifact contracts remain authoritative for individual runs.

@@ -214,6 +214,41 @@ func TestCleanStandaloneContainsGaoriSymlinks(t *testing.T) {
 	})
 }
 
+func TestCleanStandaloneExcludesHiddenTempFilesFromCompletion(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	runsDir := filepath.Join(repo, ".gaori", "runs", "standalone")
+	// Incomplete run containing only hidden temporary files (never a real status artifact).
+	writeCleanupRun(t, runsDir, "20260701T000000", map[string]string{
+		"unit.raw.log":                           "raw\n",
+		"unit.summary.md":                        "md\n",
+		"unit.summary.json":                      "{}\n",
+		".unit.status.json.tmp-0123456789abcdef": "partial\n",
+		".unit.status.json":                      "hidden\n",
+	})
+	// Completed run containing a valid status artifact alongside stray hidden temp files.
+	writeCleanupRun(t, runsDir, "20260702T000000", map[string]string{
+		"unit.status.json":                        "done\n",
+		".unit.summary.json.tmp-0123456789abcdef": "stray\n",
+		"excerpts/.F001.log.tmp-0123456789abcdef": "stray-ex\n",
+	})
+
+	cutoff := time.Date(2026, time.August, 1, 0, 0, 0, 0, time.UTC)
+	result, err := CleanStandalone(repo, cutoff, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.RemovedRuns != 1 || result.SkippedRuns != 1 {
+		t.Fatalf("expected 1 removed and 1 skipped run, got %+v", result)
+	}
+	if _, err := os.Stat(filepath.Join(runsDir, "20260701T000000")); err != nil {
+		t.Fatalf("incomplete run with hidden temp files should be preserved: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(runsDir, "20260702T000000")); !os.IsNotExist(err) {
+		t.Fatalf("completed run should be removed, stat err=%v", err)
+	}
+}
+
 func writeCleanupRun(t *testing.T, runsDir, name string, files map[string]string) {
 	t.Helper()
 	runDir := filepath.Join(runsDir, name)

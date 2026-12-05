@@ -334,7 +334,7 @@ The skills hardcode their applicable CLI and MCP surfaces, so treat each present
 
 - Plan artifact paths before execution starts.
 - Ensure parent directories exist before writing.
-- Write raw logs first, then bounded excerpts, summary JSON, summary Markdown, and status JSON.
+- Write raw logs first, then publish bounded excerpts, summary Markdown, summary JSON, and status JSON atomically in that order through same-directory hidden temporary files renamed inside `os.Root`.
 - Include SHA-256 for raw logs and summary JSON.
 - Use relative paths in JSON where practical so artifacts remain movable within a repository.
 - Validate run IDs, configured command IDs, rule IDs, and generated failure IDs with `[A-Za-z0-9][A-Za-z0-9_-]*` before using them in artifact paths.

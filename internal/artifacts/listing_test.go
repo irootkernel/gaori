@@ -183,3 +183,47 @@ func TestListStandaloneRejectsUnreadableStatusArtifact(t *testing.T) {
 		t.Fatalf("expected artifact exit code, got %d for %v", model.ExitCodeFor(err), err)
 	}
 }
+
+func TestListStandaloneExcludesHiddenTempFilesAndReadsLegacyWithoutAttemptID(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	runsDir := filepath.Join(repo, ".gaori", "runs", "standalone")
+
+	// Legacy completed run with no attempt_id field plus stray hidden temp files.
+	legacyDir := filepath.Join(runsDir, "20260801T000000")
+	if err := os.MkdirAll(legacyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	legacyStatus := `{"status":"passed","command_id":"unit","tags":["unit"],"exit_code":0,"extractor_status":"no_match","summary_path":".gaori/runs/standalone/20260801T000000/unit.summary.json","summary_sha256":"sha256:abc","raw_log_path":".gaori/runs/standalone/20260801T000000/unit.raw.log","raw_log_sha256":"sha256:def","failure_signatures":[],"warning_signatures":[],"updated_at":"2026-08-01T00:00:00Z","status_hash":"sha256:123"}`
+	if err := os.WriteFile(filepath.Join(legacyDir, "unit.status.json"), []byte(legacyStatus), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, hidden := range []string{
+		".unit.status.json.tmp-0123456789abcdef",
+		".unit.summary.json.tmp-0123456789abcdef",
+		".unit.summary.md.tmp-0123456789abcdef",
+		".unit.status.json",
+	} {
+		if err := os.WriteFile(filepath.Join(legacyDir, hidden), []byte("{truncated"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Incomplete run with only hidden temporary files (must be skipped, never fail or list).
+	writeCleanupRun(t, runsDir, "20260802T000000", map[string]string{
+		"unit.raw.log":                           "raw\n",
+		".unit.status.json.tmp-0123456789abcdef": "{truncated",
+		".unit.status.json":                      "{truncated",
+	})
+
+	result, err := ListStandalone(repo)
+	if err != nil {
+		t.Fatalf("ListStandalone failed: %v", err)
+	}
+	if len(result.Runs) != 1 || result.Runs[0].CommandID != "unit" {
+		t.Fatalf("unexpected listed runs: %+v", result.Runs)
+	}
+	if result.SkippedRuns != 1 {
+		t.Fatalf("expected 1 skipped incomplete run, got %d", result.SkippedRuns)
+	}
+}
