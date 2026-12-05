@@ -19,8 +19,23 @@ type BuildInfo struct {
 }
 
 type versionOutput struct {
-	Name    string `json:"name"`
-	Version string `json:"version"`
+	Name        string                  `json:"name"`
+	Version     string                  `json:"version"`
+	ReadSchemas []readSchemaEntry       `json:"read_schemas"`
+	Errors      []observationErrorEntry `json:"errors"`
+}
+
+type readSchemaEntry struct {
+	Command      string   `json:"command"`
+	Schema       string   `json:"schema"`
+	Target       string   `json:"target"`
+	Remote       bool     `json:"remote"`
+	LocalFlags   []string `json:"local_flags,omitempty"`
+	LocalEffects []string `json:"local_effects,omitempty"`
+}
+
+func (info BuildInfo) displayVersion() string {
+	return "v" + normalizeModuleVersion(info.Version)
 }
 
 // NewBuildInfo returns the CLI version payload. Explicit linker-provided values

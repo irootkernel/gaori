@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -35,6 +36,68 @@ type binaryRunResult struct {
 type binaryCommandOutput struct {
 	output []byte
 	err    error
+}
+
+func TestBinaryVersionHandshake(t *testing.T) {
+	root := projectRoot(t)
+	bin := buildBinary(t, root)
+	repo := t.TempDir()
+	run := func(args ...string) []byte {
+		t.Helper()
+		cmd := exec.Command(bin, args...)
+		cmd.Dir = repo
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		if err != nil || stderr.Len() != 0 {
+			t.Fatalf("gaori %v: error=%v stderr=%q", args, err, &stderr)
+		}
+		return out
+	}
+	humanOutput := string(run("--version"))
+	humanVersion, hasNewline := strings.CutSuffix(humanOutput, "\n")
+	version, hasPrefix := strings.CutPrefix(humanVersion, "gaori ")
+	if !hasNewline || !hasPrefix || len(version) < 2 || version[0] != 'v' || version[1] < '0' || version[1] > '9' {
+		t.Fatalf("unexpected plain version: %q", humanOutput)
+	}
+
+	jsonOutput := run("version", "--json")
+	if alias := run("--version", "--json"); !bytes.Equal(alias, jsonOutput) {
+		t.Fatalf("version JSON aliases disagree: %s vs %s", jsonOutput, alias)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(jsonOutput, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if len(fields) != 4 || string(fields["name"]) != `"gaori"` || string(fields["version"]) != strconv.Quote(version) || string(fields["read_schemas"]) != `[]` {
+		t.Fatalf("unexpected version handshake: %s", jsonOutput)
+	}
+	var entries []struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(fields["errors"], &entries); err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 14 {
+		t.Fatalf("expected 14 errors, got %d", len(entries))
+	}
+	for i, entry := range entries {
+		if entry.Code == "" || (i > 0 && entries[i-1].Code >= entry.Code) {
+			t.Fatalf("errors are not strictly sorted by code: %s", fields["errors"])
+		}
+	}
+
+	env := append(withoutGaoriEnv(os.Environ(), repo), "GAORI_BIN="+bin)
+	out, err := runToolchainScript(requirePython3(t), root, repo, env, "--toolchain-status")
+	if err != nil {
+		t.Fatalf("toolchain status: %v\n%s", err, out)
+	}
+	lines := strings.Split(string(out), "\n")
+	for _, want := range []string{"gaori_bin=" + bin, "gaori_version_source=GAORI_BIN", "gaori_version_output=" + humanVersion} {
+		if !slices.Contains(lines, want) {
+			t.Fatalf("toolchain status missing %q:\n%s", want, out)
+		}
+	}
 }
 
 func TestBinaryDoesNotDiscoverPreV016Config(t *testing.T) {

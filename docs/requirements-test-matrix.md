@@ -28,7 +28,7 @@ not part of ordinary `make test`. The roadmap links the completed epic's canonic
 | `GAORI-REQ-RQMEM-008` | `TestBinaryBoundedPipelineLayoutsAndConsumers`; `TestBinaryConcurrentBoundedMCPStarts`; `TestMaterializeCapturedWindowIntegrity` |
 | `GAORI-REQ-RQMEM-009` | `TestCaptureBoundedRetentionAndSnapshotOwnership`; `TestBoundedInferenceGrowth`; `TestBinaryMemoryCampaign` |
 | `GAORI-REQ-RQMEM-010` | `TestRequirementTraceabilityMatrixCoversCompletedRequirements`; `TestRequirementTraceabilityAuditRejectsInvalidEvidence`; canonical outcomes and dossier disposition in the roadmap, with documentation readback and link checks |
-| `GAORI-REQ-RQDEV-003` | `TestVersionPrefixesAndJSONFields`; `TestVersionJSONOutput`; `TestDocumentedCLIWorkflowAgainstFreshFixture` |
+| `GAORI-REQ-RQDEV-003` | `TestVersionPrefixesAndJSONFields`; `TestVersionJSONOutput`; `TestVersionReadSchemaEntryKeys`; `TestBinaryVersionHandshake`; `TestDocumentedCLIWorkflowAgainstFreshFixture` |
 | `GAORI-REQ-RQCLI-001` | `TestDocumentedCLIWorkflowAgainstFreshFixture`; `TestMakeInstallTargetsAndResolver` |
 | `GAORI-REQ-RQCLI-002` | `TestConfiguredRunAndExcerpt`; `TestBinaryConfiguredRunAndExcerpt` |
 | `GAORI-REQ-RQCLI-003` | `TestAdHocRunWithoutConfig`; `TestBinaryTagsSelectRulesByAllTags`; `TestBinaryTagInterfacesFailBeforeExecution`; `TestDocumentedCLIWorkflowAgainstFreshFixture` |

@@ -1076,9 +1076,14 @@ func isSafeExcerptReference(reference string) bool {
 }
 
 func writeVersion(w io.Writer, info BuildInfo, jsonMode bool) {
-	version := "v" + normalizeModuleVersion(info.Version)
+	version := info.displayVersion()
 	if jsonMode {
-		_ = json.NewEncoder(w).Encode(versionOutput{Name: info.Name, Version: version})
+		_ = json.NewEncoder(w).Encode(versionOutput{
+			Name:        info.Name,
+			Version:     version,
+			ReadSchemas: []readSchemaEntry{},
+			Errors:      observationErrorTable[:],
+		})
 		return
 	}
 	writef(w, "%s %s\n", info.Name, version)

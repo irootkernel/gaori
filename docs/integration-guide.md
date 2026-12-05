@@ -153,6 +153,8 @@ scripts/gaori-toolchain --version
 
 The resolver requires Python 3.10 or newer, absolute executable overrides, and an exact semantic-version match for metadata-selected binaries. It deliberately does not search `PATH`.
 
+Use `gaori version --json` or `gaori --version --json` for the CLI handshake. Both emit the same object with exactly `name` (`gaori`), `version` (with a single `v` prefix), `read_schemas` (currently `[]`), and `errors`. The empty schema array indicates zero advertised enveloped reads. The 14 error entries are sorted by `code` and each has exactly `code`, `exit_code`, `action_class`, and `retryable` as defined in the [ADR-0025 error table](architecture-decision-records/README.md#typed-errors-and-pre-dispatch-behavior). Invalid version arguments exit `2` with a diagnostic on stderr.
+
 ## 2. Define project commands
 
 Create `.gaori/tester.yaml`:

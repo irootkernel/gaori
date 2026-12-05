@@ -123,7 +123,7 @@ gaori --version
 gaori version --json
 ```
 
-Both human commands print `gaori v<version>`; the JSON object contains exactly `name` and `version`, for example `{"name":"gaori","version":"v0.1.18"}`. The `version` string always includes the `v` prefix, including development versions such as `v0.1.18-dev.<sha12>`. Version JSON omits commit and build-date metadata.
+Both human commands print `gaori v<version>`. `gaori version --json` and `gaori --version --json` return the same object with exactly `name`, `version`, `read_schemas`, and `errors`. The `version` string includes exactly one `v` prefix, including development versions such as `v0.1.20-dev.<sha12>`. The current handshake advertises `"read_schemas":[]` and the 14-entry [observation error table](architecture-decision-records/README.md#typed-errors-and-pre-dispatch-behavior), sorted by `code`.
 
 For deterministic automation, the bundled `scripts/gaori-toolchain` resolver uses this precedence:
 

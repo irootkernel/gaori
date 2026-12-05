@@ -1,6 +1,6 @@
 # Gaori Architecture Decision Records
 
-Status: Accepted decisions through `ADR-0025`. `ADR-0021` is implemented through `LOMEM`; `ADR-0023` is accepted with its run/summarize adapter delivered in source by `FLOG-009`, its parser-detection adapter by `FLOG-010`, its authoring-tool adapter by `FLOG-011` and its replacement resource smoke by `FLOG-012`, completing `FLOG`; `ADR-0022` is reserved for the abandoned branch proposal; `ADR-0024` is accepted by Master during `LIVEM-001`, with atomic ordered publication and `attempt_id` delivered in source by `LIVEM-002` and the running-marker writer, fixed-slot serialization, and synchronized docs/skills delivered in source by `LIVEM-003`, completing `LIVEM` in source. `ADR-0025` is accepted with `OBSRV` implementation pending.
+Status: Accepted decisions through `ADR-0025`. `ADR-0021` is implemented through `LOMEM`; `ADR-0023` is accepted with its run/summarize adapter delivered in source by `FLOG-009`, its parser-detection adapter by `FLOG-010`, its authoring-tool adapter by `FLOG-011` and its replacement resource smoke by `FLOG-012`, completing `FLOG`; `ADR-0022` is reserved for the abandoned branch proposal; `ADR-0024` is accepted by Master during `LIVEM-001`, with atomic ordered publication and `attempt_id` delivered in source by `LIVEM-002` and the running-marker writer, fixed-slot serialization, and synchronized docs/skills delivered in source by `LIVEM-003`, completing `LIVEM` in source. `ADR-0025` is accepted with artifact metadata, envelope infrastructure, and the initial version handshake delivered in source.
 Scope: Accepted Gaori decisions, including run-status insights, bounded-memory log processing, complete raw-log analysis, live running-marker and attempt-bound publication, and the planned CLI observation profile
 
 ## ADR status legend
@@ -863,7 +863,7 @@ Status: Accepted
 Date: 2026-12-06
 Delivery: [OBSRV](../roadmap/README.md#obsrv-cli-observation-profile)
 Requirements: [RQOBS](../specs/README.md#rqobs-cli-observation-profile)
-Implementation: Master accepted the design on 2026-12-06 during `OBSRV-001` planning. `OBSRV-002` delivered versioned terminal `status.json` metadata and per-failure `excerpt_sha256` (`RQOBS-001`, `RQOBS-002`) in source; remaining CLI and envelope delivery is planned for `OBSRV-003` through `OBSRV-007`.
+Implementation: Master accepted the design on 2026-12-06 during `OBSRV-001` planning. `OBSRV-002` delivered versioned terminal `status.json` metadata and per-failure `excerpt_sha256` (`RQOBS-001`, `RQOBS-002`) in source. `OBSRV-003` delivers internal envelope writers and the version handshake with `read_schemas: []` and the complete static error table. Read commands and cutover verification are planned for `OBSRV-004` through `OBSRV-007`.
 
 ### Context
 

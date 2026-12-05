@@ -65,7 +65,7 @@ Projects that pin a local Gaori toolchain can install the versioned binary at `~
 VERSION=0.1.20 make install-toolchain
 ```
 
-`gaori version` and `gaori --version` print `gaori v<version>`. The JSON payload contains exactly `name` and a `v`-prefixed `version`, for example `{"name":"gaori","version":"v0.1.20"}`.
+`gaori version` and `gaori --version` print `gaori v<version>`. In the upcoming v0.1.21 release, `gaori version --json` and `gaori --version --json` report `name`, the single-`v` `version`, an empty `read_schemas` array, and the [observation error table](docs/integration-guide.md#1-select-and-verify-the-binary).
 
 ## Optional: configure an AI coding agent
 
