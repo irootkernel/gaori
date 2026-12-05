@@ -3,7 +3,7 @@
 - Roadmap epic: `CTXRF`
 - Owner: Gaori team
 - Sequence: `CTXRF-001 -> CTXRF-002`
-- Related epics: [`LIVEM`](TODO-LIVEM.md) supplies the running marker and `attempt_id`; [`OBSRV`](TODO-OBSRV.md) supplies the artifact fields, run-addressed reads and listing that carry refs
+- Related epics: completed [`LIVEM`](../roadmap/README.md#livem-live-running-marker-and-attempt-bound-publication) ([`ADR-0024`](../architecture-decision-records/README.md#adr-0024-live-running-marker-and-attempt-bound-atomic-publication)) supplies the running marker and `attempt_id`; [`OBSRV`](TODO-OBSRV.md) supplies the artifact fields, run-addressed reads and listing that carry refs
 - Reserved identifiers: `ADR-0026` and the `GAORI-REQ-RQCTX-*` requirement family, both written by `CTXRF-001`
 
 This dossier is planning guidance. It does not change current binary behavior, and nothing in it is a current contract until `CTXRF-001` records the ADR and requirements.

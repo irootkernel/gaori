@@ -13,7 +13,6 @@ Add a `TODO-*.md` candidate only when the proposed work is epic-sized and has no
 ## Adopted active-epic dossiers
 
 - [`AQADP`](TODO-AQADP.md) — current cross-task guidance for the deferred qualification and downstream-adoption epic.
-- [`LIVEM`](TODO-LIVEM.md) — planned live running marker, attempt binding, and atomic ordered artifact publication.
 - [`OBSRV`](TODO-OBSRV.md) — planned CLI observation profile: read envelope, handshake, run-addressed reads, listing, and the consumer-first cutover.
 - [`CTXRF`](TODO-CTXRF.md) — planned correlation context refs recorded as opaque attribution hints.
 

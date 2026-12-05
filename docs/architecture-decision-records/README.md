@@ -1,6 +1,6 @@
 # Gaori Architecture Decision Records
 
-Status: Accepted decisions through `ADR-0024`; `ADR-0021` is implemented through `LOMEM`; `ADR-0023` is accepted with its run/summarize adapter delivered in source by `FLOG-009`, its parser-detection adapter by `FLOG-010`, its authoring-tool adapter by `FLOG-011` and its replacement resource smoke by `FLOG-012`, completing `FLOG`; `ADR-0022` is reserved for the abandoned branch proposal; `ADR-0024` is accepted by Master during `LIVEM-001`, with atomic ordered publication and `attempt_id` delivered in source by `LIVEM-002` and the running-marker writer, fixed-slot serialization, and synchronized docs/skills delivered in source by `LIVEM-003` (pending final epic validation and closeout)
+Status: Accepted decisions through `ADR-0024`; `ADR-0021` is implemented through `LOMEM`; `ADR-0023` is accepted with its run/summarize adapter delivered in source by `FLOG-009`, its parser-detection adapter by `FLOG-010`, its authoring-tool adapter by `FLOG-011` and its replacement resource smoke by `FLOG-012`, completing `FLOG`; `ADR-0022` is reserved for the abandoned branch proposal; `ADR-0024` is accepted by Master during `LIVEM-001`, with atomic ordered publication and `attempt_id` delivered in source by `LIVEM-002` and the running-marker writer, fixed-slot serialization, and synchronized docs/skills delivered in source by `LIVEM-003`, completing `LIVEM` in source
 Scope: Accepted Gaori decisions, including run-status insights, bounded-memory log processing, complete raw-log analysis, and live running-marker and attempt-bound publication
 
 ## ADR status legend
@@ -749,7 +749,7 @@ Status: Accepted
 Date: 2026-12-05
 Delivery: [LIVEM](../roadmap/README.md#livem-live-running-marker-and-attempt-bound-publication)
 Requirements: [RQLIV](../specs/README.md#rqliv-live-running-marker-and-attempt-bound-publication)
-Implementation: Master accepted these design decisions on 2026-12-05 during `LIVEM` planning (`LIVEM-001`). `LIVEM-002` delivered atomic ordered publication and per-execution `attempt_id` (`RQLIV-001`, `RQLIV-002`) in source, and `LIVEM-003` delivered the running-marker writer, fixed-slot owner election, R4-07 error-path retention, and synchronized docs/skills (`RQLIV-003`–`007`) in source, pending final epic validation and closeout.
+Implementation: Master accepted these design decisions on 2026-12-05 during `LIVEM` planning (`LIVEM-001`). `LIVEM-002` delivered atomic ordered publication and per-execution `attempt_id` (`RQLIV-001`, `RQLIV-002`) in source, and `LIVEM-003` delivered the running-marker writer, fixed-slot owner election, R4-07 error-path retention, and synchronized docs/skills (`RQLIV-003`–`007`) in source, completing `LIVEM` in source (source delivery only, not a release, installation, or runtime activation; Row 2 publish-to-unlink crash window verified via in-process handle-close simulation and non-Unix verified via `GOOS=windows` cross-compilation plus mock-locker tests, with native Windows runtime unexecuted on macOS).
 
 ### Context
 

@@ -3,7 +3,7 @@
 - Roadmap epic: `OBSRV`
 - Owner: Gaori team; the Aquarium plugin's maintainers own the consumer update that gates `OBSRV-006`
 - Sequence: `OBSRV-001 -> OBSRV-002 -> OBSRV-003 -> OBSRV-004 -> OBSRV-005 -> OBSRV-006 -> OBSRV-007`
-- Related epics: [`LIVEM`](TODO-LIVEM.md) supplies atomic publication, `attempt_id` and the running marker; [`CTXRF`](TODO-CTXRF.md) adds context refs to the read output
+- Related epics: completed [`LIVEM`](../roadmap/README.md#livem-live-running-marker-and-attempt-bound-publication) ([`ADR-0024`](../architecture-decision-records/README.md#adr-0024-live-running-marker-and-attempt-bound-atomic-publication)) supplies atomic publication, `attempt_id` and the running marker; [`CTXRF`](TODO-CTXRF.md) adds context refs to the read output
 - Reserved identifiers: `ADR-0025` and the `GAORI-REQ-RQOBS-*` requirement family, both written by `OBSRV-001`
 
 This dossier is planning guidance. It does not change current binary behavior, and nothing in it is a current contract until `OBSRV-001` records the ADR and requirements.
@@ -85,7 +85,7 @@ Give a same-user local observer one versioned, bounded and fail-closed way to re
 - `runs show` validates `status_hash`, `summary_sha256`, and equality of metadata duplicated between `status.json` and `summary.json` (`git_revision`, `git_dirty`, `duration_ms`, `attempt_id`), as `insights.validateSummary` does.
 - Run-addressed `excerpt` uses rooted, bounded reads, verifies the chain `status.json -> summary.json -> excerpt_sha256`, and fails closed on a mismatch. `OBSRV-001` defines the behavior for a legacy summary without the digest.
 - `excerpt_sha256` also makes the pre-existing scoped excerpt collision in [deferred feedback](../deferred-feedback/README.md#scoped-run-excerpt-filename-collision-across-commands) fail closed on verified reads. It does not change the excerpt path layout.
-- Both commands classify liveness from the `LIVEM` marker by the table in the [LIVEM dossier](TODO-LIVEM.md#classification-table).
+- Both commands classify liveness from the `LIVEM` marker by the [ADR-0024 classification table](../architecture-decision-records/README.md#classification-table-and-gaori-req-rqmem-007-preservation).
 - `--output-dir` evidence stays reachable only through the legacy path-addressed `excerpt`.
 
 ### Listing

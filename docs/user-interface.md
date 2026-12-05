@@ -1,6 +1,6 @@
 # Gaori User Interface
 
-Status: Current source-tree interface; complete through `RSTAT` and `LIVEM` (`RQLIV`, pending epic closeout)
+Status: Current source-tree interface; complete through `RSTAT` and `LIVEM` (`RQLIV`)
 Scope: CLI and local STDIO MCP interfaces for Gaori v0.1
 
 This is the complete command reference. First-time users should begin with the repository [README](../README.md); parent-project owners should use the [integration guide](integration-guide.md) for ownership boundaries and adoption steps.
