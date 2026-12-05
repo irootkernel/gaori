@@ -1,7 +1,7 @@
 # Gaori Architecture Decision Records
 
-Status: Accepted decisions through `ADR-0023`; `ADR-0021` is implemented through `LOMEM`; `ADR-0023` is accepted with its run/summarize adapter delivered in source by `FLOG-009`, its parser-detection adapter by `FLOG-010`, its authoring-tool adapter by `FLOG-011` and its replacement resource smoke by `FLOG-012`, completing `FLOG`; `ADR-0022` is reserved for the abandoned branch proposal
-Scope: Accepted Gaori decisions, including run-status insights and bounded-memory log processing
+Status: Accepted decisions through `ADR-0024`; `ADR-0021` is implemented through `LOMEM`; `ADR-0023` is accepted with its run/summarize adapter delivered in source by `FLOG-009`, its parser-detection adapter by `FLOG-010`, its authoring-tool adapter by `FLOG-011` and its replacement resource smoke by `FLOG-012`, completing `FLOG`; `ADR-0022` is reserved for the abandoned branch proposal; `ADR-0024` is accepted by Master during `LIVEM-001` planning (binary behavior activates in `LIVEM-002` and `LIVEM-003`)
+Scope: Accepted Gaori decisions, including run-status insights, bounded-memory log processing, complete raw-log analysis, and live running-marker and attempt-bound publication
 
 ## ADR status legend
 
@@ -256,7 +256,7 @@ The final `status.json` boundary in ADR-0005 is deterministic for no-agent watch
 
 Gaori will expose a STDIO-only MCP server with an in-memory invocation registry. A start operation returns immediately; get and revision-based wait operations expose `queued`, `executing`, `materializing`, and `finished` phases; explicit cancel and server shutdown cancel active child process groups. Wait expiry and cancellation affect only the wait request. Completed results reuse the existing command, extraction, redaction, and artifact contracts, and raw-log contents are never returned through MCP.
 
-This live channel is scoped to one MCP server process. It does not persist running state, recover invocations after restart, detach commands, listen on a network socket, or own workflow and acceptance state. ADR-0016 clarifies that this session-state boundary does not restrict read-only MCP access to already-materialized on-disk evidence. ADR-0005 remains the compatibility boundary for final filesystem watchers.
+This live channel is scoped to one MCP server process. It does not persist running state (narrowly amended by [ADR-0024](#adr-0024-live-running-marker-and-attempt-bound-atomic-publication) solely to permit a separate, non-authoritative, lock-backed on-disk running marker carrying bounded start metadata without an MCP invocation ID; binary behavior activates in `LIVEM-003`), recover invocations after restart, detach commands, listen on a network socket, or own workflow and acceptance state. ADR-0016 clarifies that this session-state boundary does not restrict read-only MCP access to already-materialized on-disk evidence. ADR-0005 remains the compatibility boundary for final filesystem watchers.
 
 ### Consequences
 
@@ -360,7 +360,7 @@ Reading already-materialized artifacts and retaining live state are different th
 
 MCP may expose read-only tools over already-materialized on-disk evidence that the CLI already exposes, through the same code path, **when the tool is stateless**: it accepts no invocation identifier, returns none, cannot be waited on or cancelled, and cannot resume, retry, or reconcile an invocation. `list_runs` is the first such tool and reuses `artifacts.ListStandalone` and the `runs list` selectors unchanged.
 
-ADR-0005 remains the boundary for the finished artifacts a listing reads, and ADR-0012 continues to govern live state. The live registry stays ephemeral, single-process, and non-recoverable. Gaori still adds no durable job ledger, restart recovery, acceptance state, or workflow orchestration: a listing is a bounded filesystem read of evidence that already exists, not retained state.
+ADR-0005 remains the boundary for the finished artifacts a listing reads, and ADR-0012 continues to govern live state. The live registry stays ephemeral, single-process, and non-recoverable. Gaori still adds no durable job ledger, restart recovery, acceptance state, or workflow orchestration: a listing is a bounded filesystem read of evidence that already exists, not retained state. Cross-reference: [ADR-0024](#adr-0024-live-running-marker-and-attempt-bound-atomic-publication) adds a separate, non-authoritative on-disk running marker for out-of-process observers without changing this MCP statelessness boundary or writing invocation IDs to disk.
 
 ### Consequences
 
@@ -418,7 +418,7 @@ Gaori will add a read-only, idempotent `await_run` MCP tool that accepts only an
 
 Cancelling or timing out the `await_run` request cancels only that waiter. The invocation keeps running and the same session-local ID may be awaited again. Only `cancel_run` or MCP server shutdown cancels the run context. `wait_run` remains the bounded revision/phase-observation interface; `await_run` is the terminal-only interface. Both return the same authoritative final command status and bounded redacted derived evidence, and neither changes artifact, watcher, or extractor semantics.
 
-Although `await_run` is annotated read-only, it is a live session-registry operation governed by ADR-0012, not the stateless finished-evidence read described by ADR-0016. It cannot address an invocation from another MCP server process or recover one after restart.
+Although `await_run` is annotated read-only, it is a live session-registry operation governed by ADR-0012, not the stateless finished-evidence read described by ADR-0016. It cannot address an invocation from another MCP server process or recover one after restart. Cross-reference: [ADR-0024](#adr-0024-live-running-marker-and-attempt-bound-atomic-publication) adds a separate on-disk running marker for out-of-process cockpit observers only; coding agents continue using MCP `await_run` rather than polling on-disk markers.
 
 Standard MCP Tasks migration is deferred until Tasks is no longer experimental, a stable Go SDK supports the complete server lifecycle, and the documented host can return control to the model and later deliver the result without repeated model-driven polling. When activated, standard Tasks will be the preferred path while the Gaori-specific lifecycle tools remain available for one release. Their removal requires a separate decision. Tasks adoption must preserve the session-local, non-recoverable boundary unless another approved requirement and ADR explicitly change it.
 
@@ -478,7 +478,10 @@ An agent skill could read artifacts and calculate those values itself, but that
 would make answers depend on model arithmetic, formula choice, context, and
 prompt wording. A separate statistics database would make results survive
 evidence cleanup but would also introduce a second durable state and retention
-contract. Discovering operating-system processes or persisting live progress
+contract. Discovering operating-system processes or persisting live progress (narrowly
+amended by [ADR-0024](#adr-0024-live-running-marker-and-attempt-bound-atomic-publication)
+solely for a separate, non-authoritative, lock-backed on-disk running marker;
+`status.json`, insights calculations, and live MCP estimation remain unchanged)
 would conflict with the attached, session-local MCP boundary established by
 ADR-0012 and ADR-0016.
 
@@ -509,7 +512,11 @@ recurrence never changes or predicts the authoritative command result.
 Immediately before an actual configured or ad-hoc child command starts, Gaori
 captures the full `HEAD` object ID and whether staged, unstaged, or untracked
 non-ignored content makes the repository dirty. These optional `git_revision`
-and `git_dirty` fields are added only to the structured summary. Both are omitted
+and `git_dirty` fields are added only to the structured summary (narrowly
+extended by [ADR-0024](#adr-0024-live-running-marker-and-attempt-bound-atomic-publication)
+to also echo optional `git_revision` and `git_dirty` in the separate
+`<command-id>.running.json` marker when available; `status.json` carries no Git
+provenance in `LIVEM`). Both are omitted
 for `summarize` and when provenance is unavailable; collection failure never
 changes whether the child command runs or how its result is classified.
 
@@ -735,6 +742,113 @@ FLOG-012 does not own delayed repair of earlier tasks' intentionally broken test
   smoke specified in [TESTING.md](../../TESTING.md#separate-memory-campaign). Record memory/time observations without
   asserting the old flat-memory threshold. Preserve old measurements as history,
   not qualification of this new behavior.
+
+## ADR-0024: Live running marker and attempt-bound atomic publication
+
+Status: Accepted
+Date: 2026-12-05
+Delivery: [LIVEM](../roadmap/README.md#livem-live-running-marker-and-attempt-bound-publication)
+Requirements: [RQLIV](../specs/README.md#rqliv-live-running-marker-and-attempt-bound-publication)
+Implementation: Master accepted these design decisions on 2026-12-05 during `LIVEM` planning (`LIVEM-001`). Binary behavior does not change in `LIVEM-001`; it activates in `LIVEM-002` (atomic ordered publication and `attempt_id`) and `LIVEM-003` (running marker writer, fixed-slot owner election, and synchronized current-behavior docs and skills).
+
+### Context
+
+`ADR-0005` makes `status.json` the deterministic terminal boundary for watchers, and `ADR-0012`, `ADR-0016`, `ADR-0018`, and `ADR-0020` keep MCP live state session-local. Out-of-process cockpit observers (such as Gul under decisions D1, D5, D16, and D17 of the Aquarium interface set v1, `irootkernel/gul` commit `a53dd0f35e14e687559f7a7f0cc8e32e719ea712`) need to distinguish a currently running Gaori command from a finished, abandoned, or never-started one—and read fixed-path `--run-id` reruns safely without observing torn files or mistaking an older attempt's `status.json` for a new attempt's completion—without introducing a daemon, heartbeat, durable job ledger, restart recovery, reattach, or marker-based cancellation.
+
+This ADR narrowly amends only the "does not persist running state" clause of [ADR-0012](#adr-0012-mcp-live-state-is-session-local-and-asynchronous) and the matching live-progress context statement and summary-only Git-provenance clause of [ADR-0020](#adr-0020-artifact-derived-executable-calculations-power-run-status-insights) (allowing optional `git_revision` and `git_dirty` to be echoed in the separate running marker). [ADR-0005](#adr-0005-status-json-is-the-watcher-boundary), [ADR-0010](#adr-0010-cleanup-applies-only-explicit-operator-retention-policy), [ADR-0016](#adr-0016-finished-on-disk-evidence-is-readable-through-mcp-live-state-stays-session-local), [ADR-0018](#adr-0018-terminal-await-reduces-model-driven-polling-without-adding-durable-execution), `GAORI-REQ-RQWAT-002`, `GAORI-REQ-RQMEM-007`, and `GAORI-REQ-RQMCP-006` stay in force.
+
+### Decision
+
+#### Classification table and `GAORI-REQ-RQMEM-007` preservation
+
+`status.json` remains strictly terminal: Gaori never writes `running` into `status.json`, and `status.json` stays the sole completion marker for watchers, `clean`, `runs list`, insights, and `rules propose --summary`. The executed command's exit code stays authoritative; the running marker, advisory lock, and `attempt_id` describe evidence only and never alter pass/fail or act as control state.
+
+Out-of-process state classification uses this 5-row table (`LIVEM-003` makes every writer-reachable state producible; `OBSRV-004` and `OBSRV-005` implement the reader probe and CLI surfacing):
+
+| Marker present | Marker lock held | `status.json` present with matching `attempt_id` | Classified state |
+| --- | --- | --- | --- |
+| No | N/A | Yes (any valid terminal `status.json`, with or without `attempt_id`) | Terminal; `status.json` is authoritative |
+| Yes | Any | Yes (`status.attempt_id == marker.attempt_id`) | Terminal; normal publish-to-unlink window or crash after publish and before unlink, so the stale marker is ignored |
+| Yes | Yes | No | `running` |
+| Yes | No (`LOCK_SH\|LOCK_NB` succeeded) | No, even if an older `status.json` with a different or missing `attempt_id` exists | `abandoned` |
+| Yes | Lock unsupported (`ENOTSUP`, `ENOLCK`, non-Unix) | No | `unknown` |
+
+When neither `<command-id>.running.json` nor `status.json` is present (never-started slot, pre-marker window, or incomplete standalone directory), the slot has no published run state and continues to be skipped by `clean` and completed-only `runs list`.
+
+This preserves `GAORI-REQ-RQMEM-007` ("Older fixed-path artifacts are never evidence that the current attempt completed") across scoped reruns, crashes between `status.json` publication and marker unlink, post-publish error paths, and concurrent invocations on one fixed path.
+
+#### Marker contents
+
+For configured/ad-hoc CLI `run` and both MCP start paths, Gaori writes a separate, non-authoritative `<command-id>.running.json` marker inside the run's artifact directory (`.gaori/runs/scoped/<run_id>/artifacts/test/` for `--run-id`, `.gaori/runs/standalone/<UTC-timestamp>[-NNN]/` for standalone, or the allowed caller-selected output directory).
+
+The marker carries bounded, redacted start metadata only: `attempt_id`, `command_id`, `tags`, `mode`, `started_at`, `timeout_sec`, and optional `git_revision` and `git_dirty`. Future `CTXRF-001` will add optional `context_refs`. Capture `started_at` and optional `git_revision`/`git_dirty` once immediately before publishing `<command-id>.running.json` (before `raw.log` is opened) and pass those same values into execution and summary materialization so the marker and final `summary.json` agree on start time and Git provenance (preserving `ADR-0020`'s rule that provenance collection failure never blocks or changes command execution). The marker never carries an ephemeral MCP `invocation_id`, a static ETA (observers wanting an estimate call `runs estimate --elapsed-ms`), child `argv`, or unredacted values. Original raw logs remain preserved as unredacted evidence.
+
+#### Atomic ordered publication and `attempt_id` (`LIVEM-002`)
+
+Every execution generates a random per-attempt `attempt_id` and echoes it in `status.json` and `summary.json` (and in `<command-id>.running.json` once `LIVEM-003` lands). `attempt_id` and every other additive field stay outside the ten ordered `status_hash` inputs defined by [ADR-0005](#adr-0005-status-json-is-the-watcher-boundary) and `GAORI-REQ-RQWAT-002`, so unchanged evidence produces an identical `status_hash`. Legacy completed artifacts without `attempt_id` remain readable without backfill.
+
+All derived artifacts are published in this strict order:
+
+1. `excerpts/*.log`
+2. `summary.md`
+3. `summary.json`
+4. `status.json`
+
+Each file is written to a same-directory hidden temporary file named `.<name>.tmp-<rand>` and atomically renamed into place inside `os.Root`, preserving artifact containment and symlink safety. The leading dot guarantees temporary files never match `*.status.json` or the artifact identifier patterns used by cleanup and listing.
+
+Publish-window hash mismatch rule (for `OBSRV-004`): during a scoped rerun, the new `summary.json` exists briefly before the new `status.json` is renamed into place. A reader that observes a status-to-summary hash mismatch while the running marker lock is held must classify the slot as `running` (retryable) rather than as a permanent artifact error.
+
+#### Writer protocol: atomic owner election and conditional unlink (`LIVEM-003`, settles R4-06)
+
+- **Fixed-path `--run-id` runs**:
+  1. Before creating any marker or opening/truncating `raw.log`, acquire a non-blocking exclusive advisory lock (`LOCK_EX|LOCK_NB`) on a hidden per-slot lock file `.<command-id>.running.lock` (`O_CREATE|O_RDWR`, `O_CLOEXEC`, never unlinked during normal operation) inside `os.Root`.
+  2. Readers (`OBSRV`) probe only `<command-id>.running.json` (`LOCK_SH|LOCK_NB`) and never lock `.<command-id>.running.lock`. Concurrent readers therefore never cause a writer to suffer a false exit `3`, and two simultaneous writers on one fixed slot serialize atomically: the winner holds `.<command-id>.running.lock`, while the loser fails closed immediately with artifact exit `3` before creating, opening, or truncating any artifact.
+  3. After acquiring `.<command-id>.running.lock`, if `<command-id>.running.json` already exists, probe it once with a non-blocking shared lock (`LOCK_SH|LOCK_NB`) and immediately close that probe descriptor. Because shared locks are compatible with concurrent reader `LOCK_SH|LOCK_NB` probes and incompatible with a live writer's `LOCK_EX`, this check requires no retry or timeout (preserving `GAORI-REQ-RQMEM-007`), never produces a false exit `3` from a reader, and fails closed with artifact exit `3` before touching any artifact if a live writer still holds `LOCK_EX` (for example if `.<command-id>.running.lock` was manually removed).
+  4. Create hidden temporary marker `.<command-id>.running.tmp-<rand>` (`O_CLOEXEC`), take `LOCK_EX` on its open descriptor, write the bounded redacted marker JSON, and atomically rename it onto `<command-id>.running.json` inside `os.Root`. This marker rename MUST complete **before** `raw.log` is opened or truncated; the lock stays on the open inode across the rename, eliminating any create-then-lock race.
+  5. Keep both the marker descriptor and the `.<command-id>.running.lock` descriptor close-on-exec (`O_CLOEXEC`, Go's default), so the child command and any surviving descendant never inherit either lock and cannot fabricate a phantom `running` state.
+  6. Unlink `<command-id>.running.json` **only** after `status.json` publication succeeds and **only** after `os.SameFile` confirms the marker path still resolves to the writer's own marker inode, then close the marker descriptor and the `.<command-id>.running.lock` descriptor.
+- **Standalone and `--output-dir` runs**:
+  - Each standalone or `--output-dir` run allocates a unique timestamped directory via `MkdirWithin`, so fixed-slot contention does not occur. These runs use the same hidden temporary `.<command-id>.running.tmp-<rand>` + `LOCK_EX` (`O_CLOEXEC`) + atomic rename onto `<command-id>.running.json` inside `os.Root` **before** opening or truncating `raw.log`, plus post-publish `os.SameFile`-verified conditional unlink, without `.<command-id>.running.lock`.
+- **Fixed-path `--run-id` `summarize`**:
+  - `summarize` writes no `<command-id>.running.json` marker. On a fixed `--run-id` slot, however, it participates in steps 1–3 (`LOCK_EX|LOCK_NB` on `.<command-id>.running.lock` plus single `LOCK_SH|LOCK_NB` live-writer probe on any existing `<command-id>.running.json`), failing closed with artifact exit `3` before opening or importing `raw.log` if a live writer holds the slot. After `status.json` publication succeeds, while still holding `.<command-id>.running.lock`, `summarize` unlinks any stale unlocked `<command-id>.running.json` on that slot so an earlier abandoned run does not mask the newly published terminal `status.json` (between `status.json` rename and stale-marker unlink, a reader can briefly observe Row 4 `abandoned` until the unlink completes, after which Row 1 classifies Terminal). When locking is unsupported (`ENOTSUP`, `ENOLCK`, or non-Unix), `summarize` cannot verify that an existing marker is unlocked and therefore MUST NOT unlink it. On error before `status.json` publication, `summarize` leaves any existing `<command-id>.running.json` untouched and releases `.<command-id>.running.lock`.
+
+#### Error-path marker retention and classification (`LIVEM-003`, settles R4-07)
+
+Only successful `status.json` publication unlinks `<command-id>.running.json`:
+
+- **Failure before marker publication** (for example, failing to acquire `.<command-id>.running.lock` or failing while writing/locking the temporary marker): remove only the unpublished `.<command-id>.running.tmp-<rand>` file if created, release any held lock, and leave all existing slot files untouched.
+- **Any error path after `<command-id>.running.json` is published** — whether before `summary.json` publication (such as raw-log open, write, or reload failure, or extraction failure) or after `summary.json` publication when `status.json` write/rename fails: release the marker lock (and `.<command-id>.running.lock` if held) and **retain** the unlocked `<command-id>.running.json` on disk without modifying or deleting any earlier `status.json`.
+- Under Classification Table Row 4, the retained unlocked marker (whose `attempt_id` matches no `status.json`, even if an older `status.json` with a different or missing `attempt_id` exists) classifies the slot as `abandoned` rather than falsely reporting the earlier attempt's `status.json` as terminal. This preserves `GAORI-REQ-RQMEM-007`.
+- Subsequent fixed-path reruns atomically replace the stale unlocked marker via the R4-06 protocol above.
+
+#### Reader protocol (recorded here; implemented in `OBSRV-004` / `OBSRV-005`)
+
+- Open `<command-id>.running.json` rooted inside the artifact boundary and attempt a non-blocking shared lock (`LOCK_SH|LOCK_NB`). Never lock `.<command-id>.running.lock`.
+- If `LOCK_SH|LOCK_NB` succeeds, release the shared lock, re-check via `os.SameFile` that `<command-id>.running.json` still resolves to the probed inode (re-probing if a concurrent rerun replaced or unlinked it), and re-read `status.json` before classifying the slot as `abandoned`, because a run can finish and publish `status.json` or start a new attempt during the probe.
+- Map `ENOTSUP` and `ENOLCK` to `unknown`.
+- Classify strictly from this read-time probe. `started_at` is start metadata, never a heartbeat or staleness timer (D1), so its age never transitions a run to stale or `abandoned`.
+
+#### `summarize` behavior
+
+`summarize` writes **no** running marker because it imports an existing raw log and runs no long-running child process. It adopts `LIVEM-002` atomic ordered publication and writes `attempt_id` in `status.json` and `summary.json` outside `status_hash`. On fixed `--run-id` slots, `summarize` participates in the R4-06 `.running.lock` + `LOCK_SH|LOCK_NB` single-writer check and post-publish stale-marker cleanup defined in the writer protocol above.
+
+#### Platform, filesystem, crash-durability, and abandoned-directory limits
+
+- **Network filesystems**: NFS, SMB, and some FUSE mounts do not guarantee reliable `flock` semantics. Readers map `ENOTSUP` and `ENOLCK` to `unknown`; writers encountering `ENOTSUP` or `ENOLCK` on `.<command-id>.running.lock` or marker locking proceed with the unlocked bounded redacted marker (without failing with exit `3` for unsupported locking) and cannot guarantee `flock`-based mutual exclusion on such mounts; fixed-path `--run-id` `summarize` skips stale-marker unlink when locking is unsupported so it cannot delete an unprobed live run's marker.
+- **Non-Unix builds**: matching the existing build split in `internal/cli/mcp_signal_other.go`, non-Unix builds write the bounded redacted `<command-id>.running.json` marker without attempting `flock` and skip `summarize` stale-marker unlink. Readers report `unknown` when a marker is present without matching `status.json`, and fixed-slot concurrent exit-`3` enforcement is Unix-only.
+- **Crash durability and Windows rename limit**: per-file `fsync` and parent-directory `fsync` are explicit non-goals. Same-directory temporary write plus atomic rename provides process-crash atomic visibility (readers never see partial files), not power-loss durability. On Windows, renaming over a destination file held open by a concurrent reader can fail due to OS sharing semantics; Gaori documents this limit rather than adding a daemon or retry coordinator.
+- **Abandoned standalone directories**: under [ADR-0010](#adr-0010-cleanup-applies-only-explicit-operator-retention-policy), `gaori clean` keeps skipping incomplete standalone directories without `status.json`. Abandoned standalone directories are never deleted silently; they remain subject to explicit operator manual removal or a future explicit cleanup selector under its own ADR. Neither `clean` nor `runs list`/insights treats `<command-id>.running.json` as completed evidence.
+
+#### Cockpit-only observation boundary
+
+The running marker exists solely for read-only out-of-process observation (D16). `skills/use-gaori/` and `GAORI-REQ-RQDOC-005` continue directing coding agents to MCP `await_run`, never to polling `<command-id>.running.json` or `runs list` for liveness.
+
+### Consequences
+
+- Out-of-process observers can deterministically distinguish `running`, terminal, `abandoned`, and `unknown` states without a daemon, heartbeat, process discovery, or durable ledger.
+- Fixed-path `--run-id` reruns gain Unix atomic single-writer serialization (exit `3` before opening or truncating artifacts) and atomic multi-file visibility without altering watcher `status_hash` compatibility or legacy artifact readability.
+- Post-publish error paths leave an unlocked marker on disk until replaced by a later rerun or manually removed, preventing older fixed-path `status.json` artifacts from masquerading as the failed attempt's terminal result.
+- Current-behavior docs stay unchanged in `LIVEM-001`; `LIVEM-002` updates the `status.json`/`summary.json` schema and publication-order sections of `docs/architecture/README.md` alongside adding `attempt_id`, and `LIVEM-003` synchronizes `docs/architecture/README.md`, `docs/integration-guide.md`, `docs/user-interface.md`, and `skills/use-gaori/` when activating the marker writer.
 
 ## Future ADR candidates
 

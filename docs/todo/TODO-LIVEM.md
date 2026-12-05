@@ -4,9 +4,9 @@
 - Owner: Gaori team
 - Sequence: `LIVEM-001 -> LIVEM-002 -> LIVEM-003`
 - Related epics: [`OBSRV`](TODO-OBSRV.md) reads the marker; [`CTXRF`](TODO-CTXRF.md) adds context refs to it
-- Reserved identifiers: `ADR-0024` and the `GAORI-REQ-RQLIV-*` requirement family, both written by `LIVEM-001`
+- Recorded identifiers: [`ADR-0024`](../architecture-decision-records/README.md#adr-0024-live-running-marker-and-attempt-bound-atomic-publication) (Accepted on 2026-12-05) and planned `GAORI-REQ-RQLIV-001` through `GAORI-REQ-RQLIV-007` in [docs/specs/README.md](../specs/README.md#rqliv-live-running-marker-and-attempt-bound-publication), both recorded by `LIVEM-001`
 
-This dossier is planning guidance. It does not change current binary behavior, and nothing in it is a current contract until `LIVEM-001` records the ADR and requirements.
+`LIVEM-001` is complete (accepted `ADR-0024` and planned `RQLIV` requirements are recorded). This dossier remains planning and delivery guidance for `LIVEM-002` and `LIVEM-003`; it does not change current binary behavior until those implementation tasks land.
 
 ## Scope source
 
@@ -40,15 +40,17 @@ The reader side (the probe that turns marker, lock and `status.json` into `runni
 
 ### Classification table
 
-`ADR-0024` must record this table. The writer in `LIVEM-003` makes its states reachable and the reader in `OBSRV` implements it.
+`ADR-0024` records this table. The writer in `LIVEM-003` makes its states reachable and the reader in `OBSRV` implements it.
 
 | Marker present | Marker lock held | `status.json` present with matching `attempt_id` | Classified state |
 | --- | --- | --- | --- |
-| No | N/A | Yes, or a legacy status without `attempt_id` | Terminal; `status.json` is authoritative |
-| Yes | Any | Yes (`status.attempt_id == marker.attempt_id`) | Terminal; crash after publish and before unlink, so the stale marker is ignored |
+| No | N/A | Yes (any valid terminal `status.json`, with or without `attempt_id`) | Terminal; `status.json` is authoritative |
+| Yes | Any | Yes (`status.attempt_id == marker.attempt_id`) | Terminal; normal publish-to-unlink window or crash after publish and before unlink, so the stale marker is ignored |
 | Yes | Yes | No | `running` |
 | Yes | No (`LOCK_SH\|LOCK_NB` succeeded) | No, even if an older `status.json` with a different or missing `attempt_id` exists | `abandoned` |
 | Yes | Lock unsupported (`ENOTSUP`, `ENOLCK`, non-Unix) | No | `unknown` |
+
+When neither `<command-id>.running.json` nor `status.json` is present, the slot has no published run state and is skipped by `clean` and completed-only `runs list`.
 
 This preserves `GAORI-REQ-RQMEM-007` ("Older fixed-path artifacts are never evidence that the current attempt completed") across scoped reruns, a crash between `status.json` publication and marker unlink, and concurrent invocations on one fixed path.
 
@@ -56,17 +58,20 @@ This preserves `GAORI-REQ-RQMEM-007` ("Older fixed-path artifacts are never evid
 
 The marker holds bounded, redacted start metadata only: `attempt_id`, `command_id`, `tags`, `mode`, `started_at`, `timeout_sec`, and optional `git_revision` and `git_dirty`. `CTXRF-001` later adds optional `context_refs`. The marker never carries an ephemeral MCP `invocation_id` or a static ETA. An observer that wants an estimate calls `runs estimate --elapsed-ms`.
 
-### Writer protocol
+### Writer protocol (settled in `ADR-0024`, implemented in `LIVEM-003`)
 
-- Before opening or truncating the raw log, create a hidden temporary marker `.<command-id>.running.tmp-<rand>`, take an exclusive advisory lock (`LOCK_EX`) on it, and rename it to `<command-id>.running.json` inside `os.Root`. The lock stays on the open inode across the rename, so there is no create-then-lock race.
-- For a fixed-path `--run-id` run, if an existing `<command-id>.running.json` is already exclusively locked, fail closed with artifact exit `3` before opening or truncating any artifact. This is a new concurrency protection; today the parent owns uniqueness.
-- Keep the lock descriptor close-on-exec (Go's default), so the child command and any surviving descendant never inherit the lock and fabricate a phantom `running` state.
-- Unlink the marker after `status.json` is published, and best-effort on an error path.
+- For a fixed-path `--run-id` run, acquire a non-blocking exclusive advisory lock (`LOCK_EX|LOCK_NB`) on hidden per-slot `.<command-id>.running.lock` (`O_CREATE|O_RDWR`, `O_CLOEXEC`, never unlinked during normal operation) inside `os.Root` before creating any marker or opening/truncating `raw.log`. Readers (`OBSRV`) probe only `<command-id>.running.json` (`LOCK_SH|LOCK_NB`) and never lock `.<command-id>.running.lock`, so concurrent readers never cause false exit `3`, and two simultaneous writers serialize atomically (the loser exits `3` before opening or truncating any artifact).
+- After acquiring `.<command-id>.running.lock`, if `<command-id>.running.json` already exists, probe it once with `LOCK_SH|LOCK_NB` (no retry or timeout, preserving `GAORI-REQ-RQMEM-007`) and immediately close that probe descriptor; if `LOCK_EX` is held by a live writer, fail closed with exit `3` before touching any artifact.
+- Create hidden temporary marker `.<command-id>.running.tmp-<rand>` (`O_CLOEXEC`), take an exclusive advisory lock (`LOCK_EX`) on it, and atomically rename it to `<command-id>.running.json` inside `os.Root` **before** opening or truncating `raw.log`. The lock stays on the open inode across the rename, eliminating any create-then-lock race. Standalone and `--output-dir` runs allocate unique `MkdirWithin` directories and use this same pre-raw-log temp + `LOCK_EX` + rename + conditional-unlink flow without `.<command-id>.running.lock`.
+- Fixed-path `--run-id` `summarize` writes no marker, participates in the same `.<command-id>.running.lock` + `LOCK_SH|LOCK_NB` single-writer check (exit `3` on live contention), and unlinks any stale unlocked `<command-id>.running.json` after `status.json` publication succeeds.
+- Keep lock descriptors close-on-exec (`O_CLOEXEC`, Go's default), so the child command and any surviving descendant never inherit the lock and fabricate a phantom `running` state.
+- Unlink `<command-id>.running.json` **only** after `status.json` publication succeeds and **only** after `os.SameFile` confirms ownership of the marker inode, then close the marker descriptor and `.<command-id>.running.lock` descriptor.
+- On failure before marker publication, remove only the unpublished temp file and leave slot files untouched. On **any** error path after `<command-id>.running.json` is published (before `summary.json` publication or after `summary.json` publication when `status.json` fails), release locks and **retain** the unlocked `<command-id>.running.json` on disk without modifying or deleting any earlier `status.json`; Classification Table Row 4 classifies the slot as `abandoned` (preserving `GAORI-REQ-RQMEM-007`), and a subsequent rerun atomically replaces the stale marker.
 
 ### Reader protocol (recorded here, implemented in `OBSRV`)
 
 - Open `<command-id>.running.json` rooted within the artifact boundary and attempt a non-blocking shared lock (`LOCK_SH|LOCK_NB`).
-- If the lock is acquired, release it and re-read `status.json` before classifying the run as `abandoned`. A run can finish during the probe.
+- If the lock is acquired, release it, re-check via `os.SameFile` that `<command-id>.running.json` still resolves to the probed inode (re-probing if replaced or unlinked), and re-read `status.json` before classifying the run as `abandoned`. A run can finish or restart during the probe.
 - Map `ENOTSUP` and `ENOLCK` to `unknown`.
 - Classify from this probe at read time only. `started_at` is start metadata, not a heartbeat (D1), so its age never makes a run stale or abandoned.
 
@@ -78,40 +83,30 @@ The marker holds bounded, redacted start metadata only: `attempt_id`, `command_i
 
 ## Task objectives
 
-### `LIVEM-001`
+### `LIVEM-001` (Done)
 
-Write `ADR-0024` as `Proposed` and obtain Master's acceptance, and add planned `GAORI-REQ-RQLIV-*` requirements to the [specifications](../specs/README.md). `ADR-0024` narrowly amends the "does not persist running state" clause of [ADR-0012](../architecture-decision-records/README.md#adr-0012-mcp-live-state-is-session-local-and-asynchronous) and the matching context statement of [ADR-0020](../architecture-decision-records/README.md#adr-0020-artifact-derived-executable-calculations-power-run-status-insights). [ADR-0016](../architecture-decision-records/README.md#adr-0016-finished-on-disk-evidence-is-readable-through-mcp-live-state-stays-session-local), [ADR-0018](../architecture-decision-records/README.md#adr-0018-terminal-await-reduces-model-driven-polling-without-adding-durable-execution) and `GAORI-REQ-RQMCP-006` stay in force and gain cross-references only.
-
-The ADR must settle these points, which need no cross-tool input:
-
-- The classification table, writer protocol, reader protocol and publication order above, including the crash window between publish and unlink.
-- How the writer detects a live holder of an existing fixed-path marker without a reader's concurrent shared probe lock causing a false exit `3`.
-- Whether `summarize` writes a marker. The default is no: it imports an existing log and has no long-running child.
-- Platform and filesystem limits. Network filesystems (NFS, SMB, some FUSE mounts) do not give reliable `flock` semantics. State whether non-Unix builds, which already exist through `internal/cli/mcp_signal_other.go`, still write the marker and always report `unknown` without attempting a lock.
-- Crash durability: whether `fsync` of each file and its directory is required or a documented non-goal, and the behavior of rename over a file that a reader holds open on Windows.
-- Disposition of abandoned standalone directories. `clean` skips incomplete runs under [ADR-0010](../architecture-decision-records/README.md#adr-0010-cleanup-applies-only-explicit-operator-retention-policy), so the ADR records either operator manual removal or a future explicit cleanup selector under its own ADR. Abandoned evidence is never deleted silently.
-- The cockpit-only observation boundary below.
+Completed on 2026-12-05: recorded accepted [`ADR-0024`](../architecture-decision-records/README.md#adr-0024-live-running-marker-and-attempt-bound-atomic-publication) (with Master's acceptance of the design decisions) and planned `GAORI-REQ-RQLIV-001` through `GAORI-REQ-RQLIV-007` in the [specifications](../specs/README.md#rqliv-live-running-marker-and-attempt-bound-publication), settled R4-06 and R4-07 in `ADR-0024`, narrowly amended the "does not persist running state" clause of [ADR-0012](../architecture-decision-records/README.md#adr-0012-mcp-live-state-is-session-local-and-asynchronous) and the matching live-progress context statement and summary-only Git-provenance clause of [ADR-0020](../architecture-decision-records/README.md#adr-0020-artifact-derived-executable-calculations-power-run-status-insights), and added non-amending cross-references in [ADR-0016](../architecture-decision-records/README.md#adr-0016-finished-on-disk-evidence-is-readable-through-mcp-live-state-stays-session-local), [ADR-0018](../architecture-decision-records/README.md#adr-0018-terminal-await-reduces-model-driven-polling-without-adding-durable-execution), and `GAORI-REQ-RQMCP-006`. Binary behavior and current-behavior documents remain unchanged until `LIVEM-002` and `LIVEM-003`.
 
 ### `LIVEM-002`
 
-Implement atomic, ordered multi-file publication with hidden temporary names, and add `attempt_id` to `status.json` and `summary.json`. Keep the ten `status_hash` inputs of [ADR-0005](../architecture-decision-records/README.md#adr-0005-status-json-is-the-watcher-boundary) and `GAORI-REQ-RQWAT-002` unchanged, and keep legacy artifacts without `attempt_id` readable without backfill.
+Implement atomic, ordered multi-file publication with hidden temporary names, and add `attempt_id` to `status.json` and `summary.json`. Keep the ten `status_hash` inputs of [ADR-0005](../architecture-decision-records/README.md#adr-0005-status-json-is-the-watcher-boundary) and `GAORI-REQ-RQWAT-002` unchanged, keep legacy artifacts without `attempt_id` readable without backfill, and synchronize the `status.json` / `summary.json` JSON contract and publication order in [docs/architecture/README.md](../architecture/README.md) in the same change (required by `AGENTS.md` and `e2e/documented_workflow_e2e_test.go`).
 
 Verify with focused artifact tests for order, temporary-name exclusion from cleanup and listing, containment and symlink safety, an unchanged `status_hash` for unchanged evidence, legacy readability, and concurrent-reader checks that never observe a partial document. Then run integration and E2E coverage for configured, ad-hoc and MCP-started runs and for `summarize`.
 
 ### `LIVEM-003`
 
-Implement the marker writer for CLI `run` and both MCP start paths: temporary create, `LOCK_EX`, rename before the raw log is opened, close-on-exec, unlink after publish, exit `3` on a locked fixed path, and the non-Unix behavior chosen by `ADR-0024`. Synchronize [docs/integration-guide.md](../integration-guide.md), [docs/architecture/README.md](../architecture/README.md), [docs/user-interface.md](../user-interface.md) and `skills/use-gaori/` in the same change, because the "writes only final `status.json`" statements stop being exact.
+Implement the marker writer for CLI `run` and both MCP start paths—plus fixed-path `--run-id` `summarize` slot serialization and post-publish stale-marker cleanup—per `ADR-0024`: fixed-slot `.<command-id>.running.lock` `LOCK_EX|LOCK_NB` owner election before creating any marker or opening/truncating `raw.log`, single non-blocking `LOCK_SH|LOCK_NB` live-writer probe on any existing `<command-id>.running.json` (immediately closed, no retry or timeout, exit `3` if held), temporary marker create (`O_CLOEXEC`), `LOCK_EX`, atomic rename inside `os.Root` before opening or truncating `raw.log`, conditional `os.SameFile`-verified unlink **only** after successful `status.json` publication, post-publish error-path lock release and unlocked marker retention classifying as `abandoned` (without unlinking the marker or touching any earlier `status.json`), pre-publish temp cleanup only, fixed-path `--run-id` `summarize` slot locking (exit `3` on live contention, post-publish stale-marker unlink while holding `.<command-id>.running.lock`, skipped when locking is unsupported), and the unlocked non-Unix / `ENOTSUP` behavior recorded in `ADR-0024`. Synchronize [docs/integration-guide.md](../integration-guide.md), [docs/architecture/README.md](../architecture/README.md), [docs/user-interface.md](../user-interface.md) and `skills/use-gaori/` in the same change, because the "writes only final `status.json`" statements stop being exact.
 
-Verify with focused tests for every row of the classification table that the writer can produce, lock inheritance (a surviving descendant does not hold the lock), a second fixed-path attempt failing with exit `3` before any artifact is opened or truncated, marker removal on success and on error paths, a crash between publish and unlink, bounded and redacted marker contents with no `invocation_id`, and built-binary E2E on Unix. Record what was and was not exercised on non-Unix builds.
+Verify with focused tests for every row of the classification table that the writer can produce, two synchronized fixed-path writers (R4-06: one exit `3`, one intact raw log, one attempt's publications), fixed-path `--run-id` `summarize` live contention (exit `3`) and post-publish stale-marker cleanup (plus leaving the marker untouched on error or unsupported lock), concurrent reader `LOCK_SH` probe non-interference with a starting writer, lock non-inheritance (a surviving descendant does not hold either lock), a second fixed-path attempt failing with exit `3` before any artifact is opened or truncated, conditional `os.SameFile` marker unlink on successful `status.json` publication, pre-publish error cleanup leaving slot files untouched, post-publish error-path marker retention and `abandoned` classification both before and after `summary.json` publication with an earlier `status.json` present (R4-07, preserving `GAORI-REQ-RQMEM-007`) plus atomic stale-marker replacement on rerun, a crash between publish and unlink, bounded and redacted marker contents with no `invocation_id`/ETA/argv (and consistent `started_at` / `git_revision` / `git_dirty` between marker and summary), and built-binary E2E on Unix. Record what was and was not exercised on non-Unix builds.
 
 ## Review items for first Tasks
 
-An independent review of this registration left the items below for the named tasks. They are recorded under decision D31 and cited by review ID. Each is a gap the owning task must close; none is a current contract.
+An independent review of this registration left the items below for the named tasks. They are recorded under decision D31 and cited by review ID. Both design items were settled in accepted [`ADR-0024`](../architecture-decision-records/README.md#adr-0024-live-running-marker-and-attempt-bound-atomic-publication) during `LIVEM-001` and await implementation and test verification in `LIVEM-003`.
 
-| Review ID | Item | Owning task | Open Master question |
+| Review ID | Item | Status | Open Master question |
 | --- | --- | --- | --- |
-| R4-06 | The writer protocol does not serialize two simultaneous first writers. Each can pass the existence check, lock its own temporary inode and rename onto the marker path; both then truncate the raw log, and either cleanup can unlink the other's marker. Define one atomic owner election per fixed slot, including replacement of a stale marker, make the unlink conditional on ownership, and test two synchronized writers: one exit `3`, one intact raw log, one attempt's publications. | `LIVEM-001`, implemented in `LIVEM-003` | None |
-| R4-07 | Unlinking a new attempt's marker on an error path leaves the first classification row reporting an earlier attempt's `status.json` as the slot's terminal result, against `GAORI-REQ-RQMEM-007`. Define what stays on disk and how the slot classifies after a failure before and after `summary.json` publication with an earlier completed attempt present, and do not let the `LIVEM-003` error-path removal test fix the unlink in place. | `LIVEM-001`, implemented in `LIVEM-003` | None |
+| R4-06 | The writer protocol does not serialize two simultaneous first writers. Each can pass the existence check, lock its own temporary inode and rename onto the marker path; both then truncate the raw log, and either cleanup can unlink the other's marker. Define one atomic owner election per fixed slot, including replacement of a stale marker, make the unlink conditional on ownership, and test two synchronized writers: one exit `3`, one intact raw log, one attempt's publications. | Settled in `ADR-0024` (`LIVEM-001`); pending implementation in `LIVEM-003` | None |
+| R4-07 | Unlinking a new attempt's marker on an error path leaves the first classification row reporting an earlier attempt's `status.json` as the slot's terminal result, against `GAORI-REQ-RQMEM-007`. Define what stays on disk and how the slot classifies after a failure before and after `summary.json` publication with an earlier completed attempt present, and do not let the `LIVEM-003` error-path removal test fix the unlink in place. | Settled in `ADR-0024` (`LIVEM-001`); pending implementation in `LIVEM-003` | None |
 
 ## Required actions
 
@@ -134,4 +129,4 @@ An independent review of this registration left the items below for the named ta
 
 ## Acceptance
 
-Each task completes after its roadmap verification passes. The epic completes when `ADR-0024` is accepted, the `RQLIV` requirements are implemented and mapped to named tests in the [requirements-to-test matrix](../requirements-test-matrix.md), the affected documents and skills are synchronized, and `make test` and `git diff --check` pass. Before closeout, promote durable content to the specifications, ADRs, architecture and integration guide, then delete this dossier and replace the roadmap `Detailed SOT` link with `Canonical Outcomes` links.
+Each task completes after its roadmap verification passes. With `ADR-0024` accepted in `LIVEM-001`, the epic completes when the `RQLIV` requirements are implemented and mapped to named tests in the [requirements-to-test matrix](../requirements-test-matrix.md), the affected documents and skills are synchronized, and `make test` and `git diff --check` pass. Before closeout, promote durable content to the specifications, ADRs, architecture and integration guide, then delete this dossier and replace the roadmap `Detailed SOT` link with `Canonical Outcomes` links.
