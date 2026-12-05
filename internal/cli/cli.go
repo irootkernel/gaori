@@ -510,6 +510,9 @@ func executeRunContext(ctx context.Context, req model.RunRequest, execute comman
 	}
 	runCtx := runner.WithStartMetadata(ctx, startMeta)
 	runOutput, runErr := execute(runCtx, req.RepoRoot, commandID, tags, parser, argv, timeoutSec, rawFile)
+	// Restore default OS signal handling as soon as child execution returns so
+	// post-execution extraction/materialization does not swallow SIGINT/SIGTERM.
+	runner.StopInterrupts(ctx)
 	closeErr := rawFile.Close()
 	if closeErr != nil {
 		return runResult{}, 0, model.NewGaoriError(model.ExitCodeArtifactError, "close raw log", closeErr)

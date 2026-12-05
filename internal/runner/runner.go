@@ -41,30 +41,75 @@ type startGateContextKey struct{}
 type startMetadataContextKey struct{}
 type interruptsContextKey struct{}
 
+type interruptSubscription struct {
+	ch       chan os.Signal
+	stopOnce sync.Once
+	stopFn   func()
+}
+
+func (s *interruptSubscription) stop() {
+	if s == nil {
+		return
+	}
+	s.stopOnce.Do(func() {
+		if s.stopFn != nil {
+			s.stopFn()
+		}
+	})
+}
+
 // NotifyInterrupts registers CLI interrupt signal forwarding on ctx before
 // pre-execution metadata capture and running-marker publication so a signal
 // arriving in that window is forwarded cleanly rather than terminating Gaori
-// via the default signal handler.
+// via the default signal handler. Call StopInterrupts (or the returned stop
+// function) as soon as child execution returns so default OS signal handling is
+// restored during post-execution materialization.
 func NotifyInterrupts(ctx context.Context) (context.Context, func()) {
 	interrupts := make(chan os.Signal, 2)
 	signal.Notify(interrupts, handledSignals()...)
-	return WithInterrupts(ctx, interrupts), func() {
-		signal.Stop(interrupts)
+	sub := &interruptSubscription{
+		ch:     interrupts,
+		stopFn: func() { signal.Stop(interrupts) },
 	}
+	return context.WithValue(ctx, interruptsContextKey{}, sub), sub.stop
 }
 
-// WithInterrupts attaches an existing interrupt signal channel to ctx so
-// CaptureStartMetadata and Execute share one signal subscription.
-func WithInterrupts(ctx context.Context, interrupts chan os.Signal) context.Context {
+// WithInterrupts attaches an existing interrupt signal channel (and optional
+// stop callback) to ctx so CaptureStartMetadata and Execute share one signal
+// subscription and StopInterrupts can release it as soon as execution returns.
+func WithInterrupts(ctx context.Context, interrupts chan os.Signal, stop ...func()) context.Context {
 	if interrupts == nil {
 		return ctx
 	}
-	return context.WithValue(ctx, interruptsContextKey{}, interrupts)
+	var stopFn func()
+	if len(stop) > 0 {
+		stopFn = stop[0]
+	}
+	return context.WithValue(ctx, interruptsContextKey{}, &interruptSubscription{
+		ch:     interrupts,
+		stopFn: stopFn,
+	})
+}
+
+// StopInterrupts releases any interrupt subscription attached to ctx
+// idempotently, restoring default OS signal handling once child execution
+// finishes.
+func StopInterrupts(ctx context.Context) {
+	if sub, ok := ctx.Value(interruptsContextKey{}).(*interruptSubscription); ok {
+		sub.stop()
+	}
 }
 
 func interruptsFromContext(ctx context.Context) (chan os.Signal, bool) {
-	ch, ok := ctx.Value(interruptsContextKey{}).(chan os.Signal)
-	return ch, ok && ch != nil
+	sub, ok := ctx.Value(interruptsContextKey{}).(*interruptSubscription)
+	return sub.chIfPresent(), ok && sub != nil && sub.ch != nil
+}
+
+func (s *interruptSubscription) chIfPresent() chan os.Signal {
+	if s == nil {
+		return nil
+	}
+	return s.ch
 }
 
 // StartMetadata carries a run's start timestamp and non-blocking Git provenance
@@ -142,7 +187,9 @@ func (g *StartGate) start(ctx context.Context, start func() error) error {
 
 func Execute(ctx context.Context, workDir, commandID string, tags []string, parser string, argv []string, timeoutSec int, raw io.Writer) (model.RunOutput, error) {
 	interrupts, ok := interruptsFromContext(ctx)
-	if !ok {
+	if ok {
+		defer StopInterrupts(ctx)
+	} else {
 		interrupts = make(chan os.Signal, 2)
 		signal.Notify(interrupts, handledSignals()...)
 		defer signal.Stop(interrupts)

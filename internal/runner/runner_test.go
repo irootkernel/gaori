@@ -320,6 +320,33 @@ func TestWithInterruptsPreservesPreStartSignalAcrossStartMetadata(t *testing.T) 
 	}
 }
 
+func TestExecuteStopsContextInterruptSubscriptionOnReturn(t *testing.T) {
+	t.Parallel()
+	workDir := t.TempDir()
+	interrupts := make(chan os.Signal, 2)
+	stopped := 0
+	ctx := WithInterrupts(context.Background(), interrupts, func() {
+		stopped++
+	})
+
+	var raw bytes.Buffer
+	out, err := Execute(ctx, workDir, "unit", []string{"unit"}, "generic", []string{"sh", "-c", "true"}, 10, &raw)
+	if err != nil {
+		t.Fatalf("Execute returned err: %v", err)
+	}
+	if out.Status != model.RunStatusPassed {
+		t.Fatalf("status = %q, want %q", out.Status, model.RunStatusPassed)
+	}
+	if stopped != 1 {
+		t.Fatalf("interrupt stop callback called %d times on Execute return, want 1", stopped)
+	}
+	// Idempotent safety: subsequent StopInterrupts must not invoke stop again.
+	StopInterrupts(ctx)
+	if stopped != 1 {
+		t.Fatalf("StopInterrupts invoked stop callback %d times, want 1", stopped)
+	}
+}
+
 func waitForFile(t *testing.T, path string) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)

@@ -123,7 +123,7 @@ not part of ordinary `make test`. The roadmap links the completed epic's canonic
 | `GAORI-REQ-RQDOC-005` | `TestAwaitRunDocumentationContract`; Master manual scenarios in [long-running await guidance](long-running-await-guidance.md#verification-and-delivery-history), with completion owned by `SKMOD-001` |
 | `GAORI-REQ-RQDOC-006` | `TestAwaitRunDocumentationContract`; `TestUseGaoriStatusSkillContract`; `TestBinaryMCPLifecycleAndBoundedEvidence`; isolated host-agent scenarios summarized in [long-running await guidance](long-running-await-guidance.md#verification-and-delivery-history) |
 | `GAORI-REQ-RQHAR-001` | `TestBinaryArtifactContainment`; `TestBinaryMCPLifecycleAndBoundedEvidence` (relocated MCP evidence); path, artifact, and rule symlink tests |
-| `GAORI-REQ-RQHAR-002` | `TestBinaryPreservesInterruptedEvidence`; `TestExecuteInterruptedReportsRawLogWriteFailure`; `TestWithInterruptsPreservesPreStartSignalAcrossStartMetadata`; Unix runner signal tests |
+| `GAORI-REQ-RQHAR-002` | `TestBinaryPreservesInterruptedEvidence`; `TestExecuteInterruptedReportsRawLogWriteFailure`; `TestWithInterruptsPreservesPreStartSignalAcrossStartMetadata`; `TestExecuteStopsContextInterruptSubscriptionOnReturn`; `TestExecuteRunContextStopsInterruptsBeforeMaterialization`; Unix runner signal tests |
 | `GAORI-REQ-RQHAR-003` | `TestBinaryStandaloneCollisionResistance`; concurrent artifact allocation tests |
 | `GAORI-REQ-RQHAR-004` | `TestBinaryJSONRedactsCommandMetadata`; CLI redaction integration tests |
 | `GAORI-REQ-RQHAR-005` | `TestBinaryExtractionContracts`; CLI extraction contract tests |

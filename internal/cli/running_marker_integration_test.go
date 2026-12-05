@@ -597,3 +597,55 @@ commands:
 		})
 	}
 }
+
+func TestExecuteRunContextStopsInterruptsBeforeMaterialization(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, ".gaori"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	configYAML := `version: 2
+commands:
+  unit:
+    command: ["sh", "-c", "echo ok"]
+    tags: [unit]
+    parser: generic
+    timeout_sec: 30
+`
+	if err := os.WriteFile(filepath.Join(repo, ".gaori", "tester.yaml"), []byte(configYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	interrupts := make(chan os.Signal, 2)
+	stopped := false
+	stoppedAtExecuting := false
+	stoppedAtMaterializing := false
+	ctx := runner.WithInterrupts(context.Background(), interrupts, func() {
+		stopped = true
+	})
+
+	req := model.RunRequest{
+		RepoRoot:  repo,
+		Mode:      model.RunModeConfigured,
+		CommandID: "unit",
+	}
+	_, code, err := executeRunContext(ctx, req, runner.Execute, executionObserver{
+		phase: func(p executionPhase) {
+			if p == executionPhaseExecuting {
+				stoppedAtExecuting = stopped
+			}
+			if p == executionPhaseMaterializing {
+				stoppedAtMaterializing = stopped
+			}
+		},
+	})
+	if err != nil || code != 0 {
+		t.Fatalf("executeRunContext = (code=%d, err=%v), want (0, nil)", code, err)
+	}
+	if stoppedAtExecuting {
+		t.Fatal("interrupt subscription was stopped prematurely before child execution")
+	}
+	if !stoppedAtMaterializing {
+		t.Fatal("interrupt subscription was still active when materialization began")
+	}
+}
