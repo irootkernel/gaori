@@ -34,7 +34,7 @@ gaori --json --run-id parent-run-001 run unit
 
 Preserve the matching `.gaori/runs/scoped/<run-id>/artifacts/test/` boundary and never bypass symlink or path checks. Read [fallbacks](fallbacks.md) only for an unavailable execution or observation path, or an insufficient host deadline. A changed transport never authorizes a second start.
 
-The final `<command-id>.status.json` appears only after execution and extraction finish. Its absence is not a filesystem `running` state. MCP snapshots provide live state only while the same server session exists; CLI callers must still use the parent process handle.
+The final `<command-id>.status.json` appears only after execution and extraction finish and stays strictly terminal. Runs also write a separate, non-authoritative `<command-id>.running.json` marker for read-only out-of-process cockpit observers (and on Unix, fixed `--run-id` slots reject concurrent writers with exit `3`); coding agents still use MCP `await_run` while the same server session exists, or the parent process handle for CLI, and never poll `<command-id>.running.json` or `runs list` for liveness.
 
 ## Cancellation and service control
 

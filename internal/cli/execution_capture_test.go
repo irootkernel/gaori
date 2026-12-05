@@ -59,8 +59,21 @@ func TestExecutionRawCloseFailurePrecedesRunError(t *testing.T) {
 				t.Fatalf("accepted raw prefix changed: %q, %v", raw, err)
 			}
 			entries, err := os.ReadDir(filepath.Dir(rawPath))
-			if err != nil || len(entries) != 2 || entries[0].Name() != filepath.Base(rawPath) || entries[1].Name() != "excerpts" {
-				t.Fatalf("raw failure published derived artifacts: %v, %v", entries, err)
+			if err != nil {
+				t.Fatalf("read artifact directory: %v", err)
+			}
+			commandPrefix := strings.TrimSuffix(filepath.Base(rawPath), ".raw.log")
+			var gotNames []string
+			for _, entry := range entries {
+				name := entry.Name()
+				if name == "."+commandPrefix+".running.lock" {
+					continue
+				}
+				gotNames = append(gotNames, name)
+			}
+			wantNames := []string{commandPrefix + ".raw.log", commandPrefix + ".running.json", "excerpts"}
+			if !slices.Equal(gotNames, wantNames) {
+				t.Fatalf("raw failure published unexpected entries: %v (want %v + optional lock)", entries, wantNames)
 			}
 			excerpts, err := os.ReadDir(filepath.Join(filepath.Dir(rawPath), "excerpts"))
 			if err != nil || len(excerpts) != 0 {

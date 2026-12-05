@@ -70,6 +70,12 @@ type executionObserver struct {
 	// openOwned replaces the rooted raw-artifact open for fault tests; nil uses
 	// the production rooted helper.
 	openOwned ownedOpener
+	// writeStatus replaces artifacts.WriteStatusJSON for fault tests; nil uses
+	// the production atomic status writer.
+	writeStatus func(model.ArtifactPaths, model.Status) error
+	// finishMarker replaces RunningMarkerHandle.FinishPublished for fault tests;
+	// nil uses the production conditional unlink and descriptor close.
+	finishMarker func(*artifacts.RunningMarkerHandle) error
 }
 
 // ownedOpener opens an artifact owned by the current invocation within root.
@@ -399,7 +405,9 @@ func summarizeCommand(opts globalOptions, args []string, stdout, stderr io.Write
 }
 
 func executeRun(req model.RunRequest, execute commandExecutor) (runResult, int, error) {
-	return executeRunContext(context.Background(), req, execute, executionObserver{})
+	ctx, stop := runner.NotifyInterrupts(context.Background())
+	defer stop()
+	return executeRunContext(ctx, req, execute, executionObserver{})
 }
 
 func executeRunContext(ctx context.Context, req model.RunRequest, execute commandExecutor, observe executionObserver) (runResult, int, error) {
@@ -472,6 +480,27 @@ func executeRunContext(ctx context.Context, req model.RunRequest, execute comman
 	if err != nil {
 		return runResult{}, 0, err
 	}
+	mode := req.Mode
+	if mode != model.RunModeConfigured {
+		mode = model.RunModeAdHoc
+	}
+	startMeta := runner.CaptureStartMetadata(ctx, req.RepoRoot)
+	markerHandle, err := artifacts.StartRunningMarker(paths, req.RunID != "", model.RunningMarker{
+		AttemptID:   attemptID,
+		CommandID:   commandID,
+		Tags:        tags,
+		Mode:        mode,
+		StartedAt:   startMeta.StartedAt,
+		TimeoutSec:  timeoutSec,
+		GitRevision: startMeta.GitRevision,
+		GitDirty:    startMeta.GitDirty,
+	}, redactor)
+	if err != nil {
+		return runResult{}, 0, err
+	}
+	defer func() {
+		_ = markerHandle.Close()
+	}()
 	rawFile, err := artifacts.OpenRawLog(paths)
 	if err != nil {
 		return runResult{}, 0, err
@@ -479,7 +508,8 @@ func executeRunContext(ctx context.Context, req model.RunRequest, execute comman
 	if observe.phase != nil {
 		observe.phase(executionPhaseExecuting)
 	}
-	runOutput, runErr := execute(ctx, req.RepoRoot, commandID, tags, parser, argv, timeoutSec, rawFile)
+	runCtx := runner.WithStartMetadata(ctx, startMeta)
+	runOutput, runErr := execute(runCtx, req.RepoRoot, commandID, tags, parser, argv, timeoutSec, rawFile)
 	closeErr := rawFile.Close()
 	if closeErr != nil {
 		return runResult{}, 0, model.NewGaoriError(model.ExitCodeArtifactError, "close raw log", closeErr)
@@ -501,9 +531,25 @@ func executeRunContext(ctx context.Context, req model.RunRequest, execute comman
 	if openOwned == nil {
 		openOwned = fileImportIO().openOwned
 	}
-	result, err := materializeArtifactsWithExtractor(req, cfg, paths, rawSHA, relRaw, runOutput, applicableRules, materializationExecutedCommand, extract.ProcessSnapshot, openOwned)
+	writeStatus := observe.writeStatus
+	if writeStatus == nil {
+		writeStatus = artifacts.WriteStatusJSON
+	}
+	result, err := materializeArtifactsWithWriter(req, cfg, paths, rawSHA, relRaw, runOutput, applicableRules, materializationExecutedCommand, extract.ProcessSnapshot, openOwned, writeStatus)
 	if err != nil {
 		return runResult{}, 0, err
+	}
+	finishMarker := observe.finishMarker
+	if finishMarker == nil {
+		finishMarker = func(h *artifacts.RunningMarkerHandle) error {
+			return h.FinishPublished()
+		}
+	}
+	if err := finishMarker(markerHandle); err != nil {
+		// status.json is already published and authoritative; never override the
+		// command exit code with a post-publish marker cleanup error.
+		warning := safety.BoundBytes(redactor.Apply(fmt.Sprintf("warning: running marker cleanup after status publication failed: %v", err)), safety.MaxExcerptBytes)
+		result.diagnostic = appendDiagnostic(result.diagnostic, warning)
 	}
 	return result, exitCodeFromResult(result), nil
 }
@@ -554,6 +600,16 @@ func executeSummarizeWithIO(req model.RunRequest, rawLogArg string, files import
 	if err != nil {
 		return runResult{}, 0, err
 	}
+	var slotLock *artifacts.SummarizeSlotHandle
+	if req.RunID != "" {
+		slotLock, err = artifacts.AcquireSummarizeSlot(paths)
+		if err != nil {
+			return runResult{}, 0, err
+		}
+		defer func() {
+			_ = slotLock.Close()
+		}()
+	}
 	snapshot, failed, err := importRawLog(paths, source, parser, files)
 	source = nil // importRawLog owns and closes the source on every path.
 	if err != nil {
@@ -585,13 +641,37 @@ func executeSummarizeWithIO(req model.RunRequest, rawLogArg string, files import
 	if err != nil {
 		return runResult{}, 0, err
 	}
+	if slotLock != nil {
+		if err := slotLock.FinishPublished(); err != nil {
+			redactor, redactorErr := safety.NewRedactor(cfg.Redaction.Patterns)
+			msg := fmt.Sprintf("warning: stale running marker cleanup after status publication failed: %v", err)
+			if redactorErr == nil {
+				msg = redactor.Apply(msg)
+			}
+			result.diagnostic = appendDiagnostic(result.diagnostic, safety.BoundBytes(msg, safety.MaxExcerptBytes))
+		}
+	}
 	if result.Status == model.RunStatusInternalErr {
 		return result, int(model.ExitCodeParserError), nil
 	}
 	return result, 0, nil
 }
 
+func appendDiagnostic(existing, extra string) string {
+	if extra == "" {
+		return existing
+	}
+	if existing == "" {
+		return extra
+	}
+	return existing + "\n" + extra
+}
+
 func materializeArtifactsWithExtractor(req model.RunRequest, cfg model.Config, paths model.ArtifactPaths, rawSHA, relRaw string, runOutput model.RunOutput, applicableRules []model.Rule, source materializationSource, extractor extractionProcessor, openOwned ownedOpener) (runResult, error) {
+	return materializeArtifactsWithWriter(req, cfg, paths, rawSHA, relRaw, runOutput, applicableRules, source, extractor, openOwned, artifacts.WriteStatusJSON)
+}
+
+func materializeArtifactsWithWriter(req model.RunRequest, cfg model.Config, paths model.ArtifactPaths, rawSHA, relRaw string, runOutput model.RunOutput, applicableRules []model.Rule, source materializationSource, extractor extractionProcessor, openOwned ownedOpener, writeStatus func(model.ArtifactPaths, model.Status) error) (runResult, error) {
 	// A reload failure is an artifact error raised before any derived artifact
 	// is written; it never becomes a parser miss or degraded extraction.
 	snapshot, err := analysisSnapshot(paths, runOutput.Evidence, openOwned)
@@ -675,7 +755,7 @@ func materializeArtifactsWithExtractor(req model.RunRequest, cfg model.Config, p
 		UpdatedAt:         time.Now().UTC(),
 	}
 	statusDoc.StatusHash = artifacts.ComputeStatusHash(statusDoc)
-	if err := artifacts.WriteStatusJSON(paths, statusDoc); err != nil {
+	if err := writeStatus(paths, statusDoc); err != nil {
 		return runResult{}, err
 	}
 

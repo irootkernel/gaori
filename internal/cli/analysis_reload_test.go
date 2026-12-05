@@ -191,6 +191,18 @@ func assertReloadFaultPreservesPrior(t *testing.T, fault, source string) {
 	if after := readDerivedFiles(t, base, rawPath); !reflect.DeepEqual(after, before) {
 		t.Fatalf("%s/%s reload fault replaced or published derived evidence", source, fault)
 	}
+	markerPath := filepath.Join(base, strings.TrimSuffix(filepath.Base(rawPath), ".raw.log")+".running.json")
+	if source == "execution" {
+		var old model.Status
+		readJSONArtifact(t, filepath.Join(repo, prior.StatusJSON), &old)
+		var marker model.RunningMarker
+		readJSONArtifact(t, markerPath, &marker)
+		if marker.AttemptID == "" || marker.AttemptID == old.AttemptID {
+			t.Fatalf("%s/%s retained marker attempt_id = %q, prior status attempt_id = %q", source, fault, marker.AttemptID, old.AttemptID)
+		}
+	} else if _, statErr := os.Stat(markerPath); !os.IsNotExist(statErr) {
+		t.Fatalf("%s/%s created unexpected running marker %s: %v", source, fault, markerPath, statErr)
+	}
 }
 
 func TestMCPCloseDrainReturnsDuringBlockedReload(t *testing.T) {

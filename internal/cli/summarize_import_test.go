@@ -66,8 +66,20 @@ func TestSummarizePreservesSourceAliases(t *testing.T) {
 				}
 			}
 			entries, err := os.ReadDir(paths.BaseDir)
-			if err != nil || len(entries) != 5 {
-				t.Fatalf("unexpected artifact/scratch entries: %v, %v", entries, err)
+			if err != nil {
+				t.Fatalf("read artifact directory: %v", err)
+			}
+			var gotNames []string
+			for _, entry := range entries {
+				name := entry.Name()
+				if name == ".input.running.lock" {
+					continue
+				}
+				gotNames = append(gotNames, name)
+			}
+			wantNames := []string{"excerpts", "input.raw.log", "input.status.json", "input.summary.json", "input.summary.md"}
+			if strings.Join(gotNames, ",") != strings.Join(wantNames, ",") {
+				t.Fatalf("unexpected artifact/scratch entries: %v (want %v)", entries, wantNames)
 			}
 		})
 	}

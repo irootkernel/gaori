@@ -7,6 +7,7 @@ This file records concise shipped outcomes and the planned next stable release. 
 ### Added
 
 - Publish derived run and `summarize` artifacts atomically in strict order (`excerpts/*.log` -> `summary.md` -> `summary.json` -> `status.json`) through same-directory hidden temporary files and atomic renames inside `os.Root`, and emit a per-execution `attempt_id` in `summary.json` and `status.json` outside the ten `status_hash` inputs while keeping legacy artifacts readable without backfill.
+- Write a separate, non-authoritative, bounded redacted `<command-id>.running.json` marker before opening `raw.log` for CLI and MCP runs (unlinked conditionally via `os.SameFile` only after `status.json` publication succeeds, and retained unlocked as `abandoned` on post-publish error paths to preserve `GAORI-REQ-RQMEM-007`), and enforce Unix fixed-path `--run-id` single-writer serialization (`exit 3` on live contention for `run` and `summarize`, with `summarize` cleaning up stale unlocked markers only after `status.json` publication succeeds).
 
 ### Changed
 

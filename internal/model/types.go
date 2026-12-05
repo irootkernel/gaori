@@ -209,14 +209,27 @@ type Status struct {
 	StatusHash        string          `json:"status_hash"`
 }
 
+type RunningMarker struct {
+	AttemptID   string    `json:"attempt_id"`
+	CommandID   string    `json:"command_id"`
+	Tags        []string  `json:"tags"`
+	Mode        RunMode   `json:"mode"`
+	StartedAt   time.Time `json:"started_at"`
+	TimeoutSec  int       `json:"timeout_sec"`
+	GitRevision string    `json:"git_revision,omitempty"`
+	GitDirty    *bool     `json:"git_dirty,omitempty"`
+}
+
 type ArtifactPaths struct {
-	BoundaryDir string
-	BaseDir     string
-	RawLogPath  string
-	SummaryJSON string
-	SummaryMD   string
-	StatusJSON  string
-	ExcerptsDir string
+	BoundaryDir   string
+	BaseDir       string
+	RawLogPath    string
+	SummaryJSON   string
+	SummaryMD     string
+	StatusJSON    string
+	RunningMarker string
+	RunningLock   string
+	ExcerptsDir   string
 }
 
 type RunOutput struct {

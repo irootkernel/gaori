@@ -38,6 +38,69 @@ func (w *presenceWriter) Write(p []byte) (int, error) {
 }
 
 type startGateContextKey struct{}
+type startMetadataContextKey struct{}
+type interruptsContextKey struct{}
+
+// NotifyInterrupts registers CLI interrupt signal forwarding on ctx before
+// pre-execution metadata capture and running-marker publication so a signal
+// arriving in that window is forwarded cleanly rather than terminating Gaori
+// via the default signal handler.
+func NotifyInterrupts(ctx context.Context) (context.Context, func()) {
+	interrupts := make(chan os.Signal, 2)
+	signal.Notify(interrupts, handledSignals()...)
+	return WithInterrupts(ctx, interrupts), func() {
+		signal.Stop(interrupts)
+	}
+}
+
+// WithInterrupts attaches an existing interrupt signal channel to ctx so
+// CaptureStartMetadata and Execute share one signal subscription.
+func WithInterrupts(ctx context.Context, interrupts chan os.Signal) context.Context {
+	if interrupts == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, interruptsContextKey{}, interrupts)
+}
+
+func interruptsFromContext(ctx context.Context) (chan os.Signal, bool) {
+	ch, ok := ctx.Value(interruptsContextKey{}).(chan os.Signal)
+	return ch, ok && ch != nil
+}
+
+// StartMetadata carries a run's start timestamp and non-blocking Git provenance
+// captured once immediately before publishing <command-id>.running.json so the
+// marker and final summary.json report identical values.
+type StartMetadata struct {
+	StartedAt   time.Time
+	GitRevision string
+	GitDirty    *bool
+}
+
+// CaptureStartMetadata captures started_at and non-blocking Git provenance once
+// without blocking or altering command execution on provenance failure.
+func CaptureStartMetadata(ctx context.Context, workDir string) StartMetadata {
+	provenance := captureGitProvenance(ctx, workDir)
+	return StartMetadata{
+		StartedAt:   time.Now().UTC(),
+		GitRevision: provenance.revision,
+		GitDirty:    provenance.dirty,
+	}
+}
+
+func WithStartMetadata(ctx context.Context, meta StartMetadata) context.Context {
+	if meta.StartedAt.IsZero() {
+		return ctx
+	}
+	copied := StartMetadata{
+		StartedAt:   meta.StartedAt.UTC(),
+		GitRevision: meta.GitRevision,
+	}
+	if meta.GitDirty != nil {
+		dirty := *meta.GitDirty
+		copied.GitDirty = &dirty
+	}
+	return context.WithValue(ctx, startMetadataContextKey{}, copied)
+}
 
 // StartGate linearizes an explicit caller cancellation with process start.
 // If cancellation wins, the guarded command is never started. If start wins,
@@ -78,9 +141,12 @@ func (g *StartGate) start(ctx context.Context, start func() error) error {
 }
 
 func Execute(ctx context.Context, workDir, commandID string, tags []string, parser string, argv []string, timeoutSec int, raw io.Writer) (model.RunOutput, error) {
-	interrupts := make(chan os.Signal, 2)
-	signal.Notify(interrupts, handledSignals()...)
-	defer signal.Stop(interrupts)
+	interrupts, ok := interruptsFromContext(ctx)
+	if !ok {
+		interrupts = make(chan os.Signal, 2)
+		signal.Notify(interrupts, handledSignals()...)
+		defer signal.Stop(interrupts)
+	}
 	return executeWithSignals(ctx, workDir, commandID, tags, parser, argv, timeoutSec, raw, interrupts, interruptGracePeriod)
 }
 
@@ -93,13 +159,35 @@ func executeWithSignals(ctx context.Context, workDir, commandID string, tags []s
 		return model.RunOutput{}, model.NewGaoriError(model.ExitCodeConfigError, "execute command", fmt.Errorf("empty argv"))
 	}
 
-	provenance := inspectGitProvenance(ctx, workDir)
-	started := time.Now().UTC()
+	var provenance gitProvenance
+	var started time.Time
+	if meta, ok := ctx.Value(startMetadataContextKey{}).(StartMetadata); ok && !meta.StartedAt.IsZero() {
+		started = meta.StartedAt.UTC()
+		provenance = gitProvenance{revision: meta.GitRevision, dirty: meta.GitDirty}
+		if meta.GitDirty != nil {
+			dirty := *meta.GitDirty
+			provenance.dirty = &dirty
+		}
+	} else {
+		provenance = inspectGitProvenance(ctx, workDir)
+		started = time.Now().UTC()
+	}
 	runCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSec)*time.Second)
 	defer cancel()
 	capture := rawevidence.New(raw)
 	if err := runCtx.Err(); err != nil {
 		return contextDoneOutput(started, commandID, tags, parser, argv, provenance, capture, err)
+	}
+	select {
+	case sig := <-interrupts:
+		output, captureErr := completedOutput(started, commandID, tags, parser, argv, provenance, capture)
+		if captureErr != nil {
+			return model.RunOutput{}, captureErr
+		}
+		output.Status = model.RunStatusKilled
+		output.Metadata.ExitCode = signalExitCode(sig)
+		return output, nil
+	default:
 	}
 
 	cmd := exec.Command(argv[0], argv[1:]...)
@@ -223,6 +311,33 @@ func completedOutput(started time.Time, commandID string, tags []string, parser 
 		},
 		Evidence: evidence,
 	}, nil
+}
+
+func captureGitProvenance(ctx context.Context, workDir string) gitProvenance {
+	probeCtx, cancel := context.WithTimeout(ctx, gitProvenanceTimeout)
+	defer cancel()
+	if interrupts, ok := interruptsFromContext(ctx); ok {
+		done := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			select {
+			case sig := <-interrupts:
+				cancel()
+				select {
+				case interrupts <- sig:
+				default:
+				}
+			case <-done:
+			}
+		}()
+		defer func() {
+			close(done)
+			wg.Wait()
+		}()
+	}
+	return inspectGitProvenance(probeCtx, workDir)
 }
 
 func inspectGitProvenance(ctx context.Context, workDir string) gitProvenance {

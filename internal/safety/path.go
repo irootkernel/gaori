@@ -163,6 +163,27 @@ func OpenFileWithin(rootPath, targetPath string, flag int, perm os.FileMode) (*o
 	return file, nil
 }
 
+// OpenRootWithin opens an os.Root anchored at targetDir after verifying that
+// targetDir stays contained within rootPath without escaping through symlinks.
+func OpenRootWithin(rootPath, targetDir string) (*os.Root, error) {
+	root, relative, err := openResolvedRoot(rootPath, targetDir, false)
+	if err != nil {
+		return nil, err
+	}
+	if relative == "." {
+		return root, nil
+	}
+	targetRoot, openErr := root.OpenRoot(relative)
+	closeErr := root.Close()
+	if openErr != nil {
+		return nil, errors.Join(openErr, closeErr)
+	}
+	if closeErr != nil {
+		return nil, errors.Join(closeErr, targetRoot.Close())
+	}
+	return targetRoot, nil
+}
+
 func StatWithin(rootPath, targetPath string) (info os.FileInfo, err error) {
 	root, relative, err := openResolvedRoot(rootPath, targetPath, false)
 	if err != nil {

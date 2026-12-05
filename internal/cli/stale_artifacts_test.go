@@ -108,6 +108,16 @@ func TestRawStageFailurePreservesPriorDerivedArtifacts(t *testing.T) {
 			if old.RawLogSHA256 == artifacts.SHA256(raw) {
 				t.Fatal("old status misidentifies failed attempt")
 			}
+			markerPath := filepath.Join(base, strings.TrimSuffix(filepath.Base(rawPath), ".raw.log")+".running.json")
+			if fault == "execution-raw-close" {
+				var marker model.RunningMarker
+				readJSONArtifact(t, markerPath, &marker)
+				if marker.AttemptID == "" || marker.AttemptID == old.AttemptID {
+					t.Fatalf("retained marker attempt_id = %q, prior status attempt_id = %q", marker.AttemptID, old.AttemptID)
+				}
+			} else if _, statErr := os.Stat(markerPath); !os.IsNotExist(statErr) {
+				t.Fatalf("summarize fault %q created running marker %s: %v", fault, markerPath, statErr)
+			}
 		})
 	}
 	// Complete-analysis reload faults on a >256 KiB attempt behave like raw-stage
@@ -130,6 +140,10 @@ func readDerivedFiles(t *testing.T, base, rawPath string) map[string][]byte {
 			return err
 		}
 		if entry.IsDir() || path == rawPath {
+			return nil
+		}
+		name := entry.Name()
+		if strings.HasSuffix(name, ".running.json") || (strings.HasPrefix(name, ".") && strings.HasSuffix(name, ".running.lock")) {
 			return nil
 		}
 		data, err := os.ReadFile(path)

@@ -98,13 +98,15 @@ func preparePathsAt(repoRoot, outputDir, runID, commandID string, now time.Time)
 
 func pathsForBase(boundaryDir, baseDir, commandID string) model.ArtifactPaths {
 	return model.ArtifactPaths{
-		BoundaryDir: boundaryDir,
-		BaseDir:     baseDir,
-		RawLogPath:  filepath.Join(baseDir, commandID+".raw.log"),
-		SummaryJSON: filepath.Join(baseDir, commandID+".summary.json"),
-		SummaryMD:   filepath.Join(baseDir, commandID+".summary.md"),
-		StatusJSON:  filepath.Join(baseDir, commandID+".status.json"),
-		ExcerptsDir: filepath.Join(baseDir, "excerpts"),
+		BoundaryDir:   boundaryDir,
+		BaseDir:       baseDir,
+		RawLogPath:    filepath.Join(baseDir, commandID+".raw.log"),
+		SummaryJSON:   filepath.Join(baseDir, commandID+".summary.json"),
+		SummaryMD:     filepath.Join(baseDir, commandID+".summary.md"),
+		StatusJSON:    filepath.Join(baseDir, commandID+".status.json"),
+		RunningMarker: filepath.Join(baseDir, commandID+".running.json"),
+		RunningLock:   filepath.Join(baseDir, "."+commandID+".running.lock"),
+		ExcerptsDir:   filepath.Join(baseDir, "excerpts"),
 	}
 }
 

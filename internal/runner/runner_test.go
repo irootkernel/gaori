@@ -288,6 +288,38 @@ func TestStartGateSerializesCancellationAfterProcessStart(t *testing.T) {
 	}
 }
 
+func TestWithInterruptsPreservesPreStartSignalAcrossStartMetadata(t *testing.T) {
+	t.Parallel()
+	workDir := t.TempDir()
+	interrupts := make(chan os.Signal, 2)
+	interrupts <- os.Interrupt
+	ctx := WithInterrupts(context.Background(), interrupts)
+
+	meta := CaptureStartMetadata(ctx, workDir)
+	if meta.StartedAt.IsZero() {
+		t.Fatal("CaptureStartMetadata returned zero StartedAt")
+	}
+
+	markerFile := filepath.Join(workDir, "child-started")
+	var raw bytes.Buffer
+	out, err := Execute(WithStartMetadata(ctx, meta), workDir, "unit", []string{"unit"}, "generic", []string{"sh", "-c", "touch '" + markerFile + "'"}, 10, &raw)
+	if err != nil {
+		t.Fatalf("Execute with pre-queued interrupt returned err: %v", err)
+	}
+	if out.Status != model.RunStatusKilled {
+		t.Fatalf("status = %q, want %q", out.Status, model.RunStatusKilled)
+	}
+	if out.Metadata.ExitCode != signalExitCode(os.Interrupt) {
+		t.Fatalf("exit_code = %d, want %d", out.Metadata.ExitCode, signalExitCode(os.Interrupt))
+	}
+	if !out.Metadata.StartedAt.Equal(meta.StartedAt) {
+		t.Fatalf("started_at = %v, want %v", out.Metadata.StartedAt, meta.StartedAt)
+	}
+	if _, err := os.Stat(markerFile); !os.IsNotExist(err) {
+		t.Fatalf("child command started despite pre-queued interrupt: %v", err)
+	}
+}
+
 func waitForFile(t *testing.T, path string) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)

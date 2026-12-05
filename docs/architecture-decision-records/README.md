@@ -1,6 +1,6 @@
 # Gaori Architecture Decision Records
 
-Status: Accepted decisions through `ADR-0024`; `ADR-0021` is implemented through `LOMEM`; `ADR-0023` is accepted with its run/summarize adapter delivered in source by `FLOG-009`, its parser-detection adapter by `FLOG-010`, its authoring-tool adapter by `FLOG-011` and its replacement resource smoke by `FLOG-012`, completing `FLOG`; `ADR-0022` is reserved for the abandoned branch proposal; `ADR-0024` is accepted by Master during `LIVEM-001`, with atomic ordered publication and `attempt_id` delivered in source by `LIVEM-002` and running-marker behavior pending in `LIVEM-003`
+Status: Accepted decisions through `ADR-0024`; `ADR-0021` is implemented through `LOMEM`; `ADR-0023` is accepted with its run/summarize adapter delivered in source by `FLOG-009`, its parser-detection adapter by `FLOG-010`, its authoring-tool adapter by `FLOG-011` and its replacement resource smoke by `FLOG-012`, completing `FLOG`; `ADR-0022` is reserved for the abandoned branch proposal; `ADR-0024` is accepted by Master during `LIVEM-001`, with atomic ordered publication and `attempt_id` delivered in source by `LIVEM-002` and the running-marker writer, fixed-slot serialization, and synchronized docs/skills delivered in source by `LIVEM-003` (pending final epic validation and closeout)
 Scope: Accepted Gaori decisions, including run-status insights, bounded-memory log processing, complete raw-log analysis, and live running-marker and attempt-bound publication
 
 ## ADR status legend
@@ -256,7 +256,7 @@ The final `status.json` boundary in ADR-0005 is deterministic for no-agent watch
 
 Gaori will expose a STDIO-only MCP server with an in-memory invocation registry. A start operation returns immediately; get and revision-based wait operations expose `queued`, `executing`, `materializing`, and `finished` phases; explicit cancel and server shutdown cancel active child process groups. Wait expiry and cancellation affect only the wait request. Completed results reuse the existing command, extraction, redaction, and artifact contracts, and raw-log contents are never returned through MCP.
 
-This live channel is scoped to one MCP server process. It does not persist running state (narrowly amended by [ADR-0024](#adr-0024-live-running-marker-and-attempt-bound-atomic-publication) solely to permit a separate, non-authoritative, lock-backed on-disk running marker carrying bounded start metadata without an MCP invocation ID; binary behavior activates in `LIVEM-003`), recover invocations after restart, detach commands, listen on a network socket, or own workflow and acceptance state. ADR-0016 clarifies that this session-state boundary does not restrict read-only MCP access to already-materialized on-disk evidence. ADR-0005 remains the compatibility boundary for final filesystem watchers.
+This live channel is scoped to one MCP server process. It does not persist running state (narrowly amended by [ADR-0024](#adr-0024-live-running-marker-and-attempt-bound-atomic-publication) solely to permit a separate, non-authoritative, lock-backed on-disk running marker carrying bounded start metadata without an MCP invocation ID; delivered in source by `LIVEM-003`), recover invocations after restart, detach commands, listen on a network socket, or own workflow and acceptance state. ADR-0016 clarifies that this session-state boundary does not restrict read-only MCP access to already-materialized on-disk evidence. ADR-0005 remains the compatibility boundary for final filesystem watchers.
 
 ### Consequences
 
@@ -749,7 +749,7 @@ Status: Accepted
 Date: 2026-12-05
 Delivery: [LIVEM](../roadmap/README.md#livem-live-running-marker-and-attempt-bound-publication)
 Requirements: [RQLIV](../specs/README.md#rqliv-live-running-marker-and-attempt-bound-publication)
-Implementation: Master accepted these design decisions on 2026-12-05 during `LIVEM` planning (`LIVEM-001`). `LIVEM-002` delivers atomic ordered publication and per-execution `attempt_id` (`RQLIV-001`, `RQLIV-002`) in source; running-marker writing, fixed-slot owner election, and remaining synchronized docs/skills activate in `LIVEM-003`.
+Implementation: Master accepted these design decisions on 2026-12-05 during `LIVEM` planning (`LIVEM-001`). `LIVEM-002` delivered atomic ordered publication and per-execution `attempt_id` (`RQLIV-001`, `RQLIV-002`) in source, and `LIVEM-003` delivered the running-marker writer, fixed-slot owner election, R4-07 error-path retention, and synchronized docs/skills (`RQLIV-003`–`007`) in source, pending final epic validation and closeout.
 
 ### Context
 
@@ -785,7 +785,7 @@ The marker carries bounded, redacted start metadata only: `attempt_id`, `command
 
 #### Atomic ordered publication and `attempt_id` (`LIVEM-002`)
 
-Every execution generates a random per-attempt `attempt_id` and echoes it in `status.json` and `summary.json` (and in `<command-id>.running.json` once `LIVEM-003` lands). `attempt_id` and every other additive field stay outside the ten ordered `status_hash` inputs defined by [ADR-0005](#adr-0005-status-json-is-the-watcher-boundary) and `GAORI-REQ-RQWAT-002`, so unchanged evidence produces an identical `status_hash`. Legacy completed artifacts without `attempt_id` remain readable without backfill.
+Every execution generates a random per-attempt `attempt_id` and echoes it in `status.json` and `summary.json` (and in `<command-id>.running.json` for runs, delivered in `LIVEM-003`). `attempt_id` and every other additive field stay outside the ten ordered `status_hash` inputs defined by [ADR-0005](#adr-0005-status-json-is-the-watcher-boundary) and `GAORI-REQ-RQWAT-002`, so unchanged evidence produces an identical `status_hash`. Legacy completed artifacts without `attempt_id` remain readable without backfill.
 
 All derived artifacts are published in this strict order:
 

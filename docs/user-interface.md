@@ -1,6 +1,6 @@
 # Gaori User Interface
 
-Status: Current source-tree interface; complete through `RSTAT`
+Status: Current source-tree interface; complete through `RSTAT` and `LIVEM` (`RQLIV`, pending epic closeout)
 Scope: CLI and local STDIO MCP interfaces for Gaori v0.1
 
 This is the complete command reference. First-time users should begin with the repository [README](../README.md); parent-project owners should use the [integration guide](integration-guide.md) for ownership boundaries and adoption steps.
@@ -407,8 +407,13 @@ skill is installed or activated by the binary or a Make target.
 - A run that reported `extractor_status: no_match` means the selected label produced no candidate span. Running `parsers detect` on that run's `<command-id>.raw.log` shows which other labels would have produced candidates. It does not re-run the command, re-summarize, or change the completed run's artifacts.
 - Discovery reports what each label would find. It does not decide which parser is correct, which check was required, or whether a result is accepted.
 
+## Running marker and fixed-slot notes
+
+- All `run` invocations (standalone, `--output-dir`, and fixed `--run-id`) write a separate, non-authoritative, bounded redacted `<command-id>.running.json` marker inside the run directory before opening `raw.log` and unlink it only after `status.json` publication succeeds (`ADR-0024`). If the marshaled running marker would exceed 64 KiB, `run` fails closed with artifact exit `3` before opening `raw.log`. On fixed `--run-id` slots, Unix builds serialize concurrent `run` and `summarize` invocations via `.<command-id>.running.lock` plus a single `LOCK_SH|LOCK_NB` probe on any existing marker, failing a contending invocation closed with artifact exit `3` before opening or truncating any artifact. On any post-publish error path before `status.json` publication succeeds, `run` releases its locks and retains the unlocked `<command-id>.running.json` on disk without modifying any earlier `status.json`, leaving the slot classified as `abandoned` until a later rerun replaces it. If unlinking the marker fails after `status.json` publication has already succeeded, Gaori emits a bounded warning on stderr and preserves the authoritative command exit code.
+
 ## Summarize mode notes
 
+- `summarize` writes no `<command-id>.running.json` marker. On a fixed `--run-id` slot, it still fails with exit `3` when a live writer holds the slot, leaves any existing marker untouched on error or unsupported locking (`ENOTSUP`/`ENOLCK`/non-Unix), and unlinks any stale unlocked `<command-id>.running.json` only after `status.json` publication succeeds while holding `.<command-id>.running.lock`.
 - `summarize <raw-log>` uses the `generic` parser plus any matching project rules.
 - When tags are omitted, Gaori infers `command_id` from the raw-log basename and uses that command ID as a single tag. For example, `unit.raw.log` produces `command_id: unit` and `tags: [unit]`. Repeat `--tag` to provide an explicit selector set instead.
 - Because original execution metadata is unavailable, summarize infers `status` and `exit_code` from raw-log evidence. Use `run` when authoritative execution metadata is required.
@@ -431,6 +436,7 @@ skill is installed or activated by the binary or a Make target.
 | Test command interrupted by SIGINT/SIGTERM on Unix | `130` / `143`, with `status: killed` |
 | Gaori config error | documented internal code, recommended `2` |
 | Gaori artifact write error | documented internal code, recommended `3` |
+| Fixed-path `--run-id` live slot contention (`run` or `summarize` on Unix) | `3`, before opening or truncating any artifact |
 | Raw log of any size without a failure span after a passing test command | CLI `0`; artifacts use `passed` / `0` with `extractor_status: no_match` (size never degrades extraction) |
 | Raw-log reread or integrity failure during materialization | `3`; no new summary or status is published |
 | Evidence truncation after a passing test command | CLI `0`; artifacts use `passed` / `0` with `extractor_status: degraded` |
@@ -450,7 +456,7 @@ skill is installed or activated by the binary or a Make target.
 | Missing, conflicting, or invalid cleanup selector | `2`, with no cleanup side effect |
 | Unsafe cleanup target or cleanup filesystem failure | `3` |
 
-An owned raw-artifact open, write, close, or validation failure uses artifact exit code `3`. A summarize source open, read, or close failure uses config exit code `2`, unless an artifact failure takes precedence. A mid-copy source-read failure or destination write/close failure may leave a partial raw log, but that invocation does not write new excerpts, summary/status artifacts, or their hashes. Because fixed `--run-id` paths can retain artifacts from an earlier invocation, callers must use the process exit and their own run/command uniqueness policy rather than artifact presence alone.
+An owned raw-artifact open, write, close, or validation failure—or Unix fixed-path `--run-id` live slot contention—uses artifact exit code `3`. A summarize source open, read, or close failure uses config exit code `2`, unless an artifact failure takes precedence. A mid-copy source-read failure or destination write/close failure may leave a partial raw log, but that invocation does not write new excerpts, summary/status artifacts, or their hashes; for `run`, an error after `<command-id>.running.json` is published releases locks and retains the unlocked marker on disk without touching any earlier `status.json` (`abandoned` classification). Because fixed `--run-id` paths can retain artifacts from an earlier invocation, callers must use the process exit and their own run/command uniqueness policy rather than artifact presence alone.
 
 ## Markdown summary shape
 

@@ -1,9 +1,9 @@
 # Gaori Architecture
 
-Status: Complete through `RSTAT`, `LOMEM` and `FLOG` (complete-log analysis delivered in source by FLOG-009 through FLOG-012)
+Status: Complete through `RSTAT`, `LOMEM`, `FLOG` (complete-log analysis delivered in source by FLOG-009 through FLOG-012), and `LIVEM` (`RQLIV` live running marker and attempt-bound atomic publication delivered in source, pending epic closeout)
 LOMEM (historical): its candidate used bounded state for captured execution, summarize import/inference and window materialization; its resource campaign passed on macOS arm64.
 FLOG: capture, hashing and summarize import/inference stay bounded, while analysis and excerpt materialization hold the complete raw text, so their memory grows with input size (ADR-0023). Linux is unmeasured.
-Scope: Standalone Gaori v0.1 architecture, including session-local STDIO MCP execution, terminal awaiting, artifact-derived run insights, the bounded capture/import pipeline and complete-log analysis
+Scope: Standalone Gaori v0.1 architecture, including session-local STDIO MCP execution, terminal awaiting, artifact-derived run insights, the bounded capture/import pipeline, complete-log analysis, and live running-marker and attempt-bound atomic publication
 
 This document defines Gaori's technical and artifact contracts. See the [integration guide](../integration-guide.md) for parent-project ownership, supported capability status, and rollout guidance.
 
@@ -81,15 +81,15 @@ CLI
 2. CLI resolves repository root and config path.
 3. Config loader validates `.gaori/tester.yaml`.
 4. Command registry resolves `unit` to command argv / canonical tags / parser / timeout.
-5. Artifact writer opens the contained raw log before command execution.
-6. Runner executes the command in the selected working directory and streams stdout/stderr into the raw log.
+5. CLI captures `started_at` and non-blocking Git provenance once, publishes the bounded redacted `<command-id>.running.json` marker inside `os.Root` (with fixed-slot `.running.lock` serialization on `--run-id` Unix builds), and then opens the contained raw log before command execution.
+6. Runner executes the command in the selected working directory using that pre-captured start metadata and streams stdout/stderr into the raw log.
 7. CLI closes and validates the contained raw log, then the extraction engine processes the complete raw text with the selected parser plus project rules: the captured snapshot when it already holds the whole stream, otherwise a rooted reread of the raw artifact verified against the streaming byte count and digest.
 8. Redactor and noise filters shape surfaced artifacts; the artifact layer retains bounded deterministic failure/warning prefixes that fit both summary formats.
-9. Artifact writer publishes excerpts only for retained failures, then summary Markdown, summary JSON, and status JSON in that strict order, writing each through a same-directory hidden temporary file (`.<name>.tmp-<rand>`) and atomically renaming it inside `os.Root`.
+9. Artifact writer publishes excerpts only for retained failures, then summary Markdown, summary JSON, and status JSON in that strict order, writing each through a same-directory hidden temporary file (`.<name>.tmp-<rand>`) and atomically renaming it inside `os.Root`, then conditionally unlinks `<command-id>.running.json` (`os.SameFile`) and releases locks.
 10. CLI exits with the underlying test command status or a documented Gaori internal error code.
 ```
 
-Steps 7 through 9 run only after raw-log open, streaming, close, and validation all succeed. A failure in that raw-log stage exits with artifact code `3`; a streaming or close failure may leave a partial raw log, but the invocation does not write new excerpts, summary/status artifacts, or their hashes. Fixed `--run-id` paths may still contain artifacts from an earlier invocation, so the process exit and caller-owned run/command uniqueness remain authoritative.
+Steps 7 through 9 run only after raw-log open, streaming, close, and validation all succeed. A failure in that raw-log stage (or during materialization before `status.json` publication succeeds) exits with artifact code `3`; Gaori releases its locks without unlinking `<command-id>.running.json` and without modifying any earlier `status.json`, leaving an unlocked marker on disk so observers classify the slot as `abandoned` (`ADR-0024`, `GAORI-REQ-RQMEM-007`). Fixed `--run-id` paths may still contain artifacts from an earlier invocation, so the process exit and caller-owned run/command uniqueness remain authoritative.
 
 On Unix, the runner starts the command in its own process group. SIGINT and SIGTERM are forwarded to the group, with a two-second grace period before remaining members are force-killed. Interrupted runs retain partial raw evidence, produce `status: killed`, and use the process-compatible exit codes `130` and `143` respectively.
 
@@ -100,7 +100,7 @@ On Unix, the runner starts the command in its own process group. SIGINT and SIGT
 2. CLI extracts global options from any position in the Gaori-owned prefix, preserves command-option values, then validates the parser, tags, explicit `--` boundary, and non-empty child argv before execution or artifact creation.
 3. Config loader reads optional project redaction/noise settings and rules; a missing default config is allowed for ad-hoc execution.
 4. Tags are canonicalized, the selected parser remains exact, and applicable rules require the same parser plus all rule tags.
-5. Artifact writer opens the contained raw log, and the runner executes the child argv unchanged with the validated ad-hoc timeout, defaulting to 600 seconds.
+5. Artifact writer captures `started_at` and non-blocking Git provenance once, publishes `<command-id>.running.json` inside `os.Root` (with fixed-slot `.running.lock` serialization on `--run-id` Unix builds), opens the contained raw log, and the runner executes the child argv unchanged with the validated ad-hoc timeout, defaulting to 600 seconds.
 6. After safe raw-log close and validation, matching project rules run first; the selected built-in parser runs only when no rule produces a failure.
 7. Redaction, noise filtering, evidence bounding, artifact writes, and command-result handling follow the configured-command pipeline.
 ```
@@ -114,10 +114,10 @@ When `--parser` is omitted, step 2 selects `generic`. A specialized parser does 
 2. CLI validates the optional parser, defaulting it to `generic`, and resolves the repository root, config path, and raw-log path.
 3. Config loader validates optional redaction/noise config and project rules.
 4. Gaori infers `command_id` from the raw-log basename and uses it as a single tag when the caller does not supply `--tag` values.
-5. Artifact writer reserves a standalone run directory, or uses the fixed `--run-id` layout, and copies the original raw bytes into it.
+5. Artifact writer reserves a standalone run directory, or uses the fixed `--run-id` layout (acquiring `.<command-id>.running.lock` plus a single `LOCK_SH|LOCK_NB` probe on any existing marker on Unix, failing closed with exit `3` on live contention without writing any running marker), and copies the original raw bytes into it.
 6. Extraction engine applies the selected parser plus exact-parser, all-tag matching project rules to the copied evidence.
 7. Redactor and noise filters shape surfaced artifacts; the artifact layer retains bounded deterministic failure/warning prefixes that fit both summary formats.
-8. Artifact writer publishes excerpts only for retained failures, then summary Markdown, summary JSON, and status JSON in the same artifact layout and strict atomic order (`excerpts/*.log` -> `summary.md` -> `summary.json` -> `status.json`) through same-directory hidden temporary files and atomic renames inside `os.Root`.
+8. Artifact writer publishes excerpts only for retained failures, then summary Markdown, summary JSON, and status JSON in the same artifact layout and strict atomic order (`excerpts/*.log` -> `summary.md` -> `summary.json` -> `status.json`) through same-directory hidden temporary files and atomic renames inside `os.Root`. On fixed `--run-id` slots where advisory locking is supported, `summarize` unlinks any stale unlocked `<command-id>.running.json` after `status.json` publication succeeds while still holding `.<command-id>.running.lock`.
 9. CLI exits `0` when summarization succeeds because no test command was executed in this mode.
 ```
 
@@ -376,6 +376,8 @@ When a run ID is supplied:
 .gaori/runs/scoped/<run_id>/artifacts/test/<command-id>.summary.json
 .gaori/runs/scoped/<run_id>/artifacts/test/<command-id>.summary.md
 .gaori/runs/scoped/<run_id>/artifacts/test/<command-id>.status.json
+.gaori/runs/scoped/<run_id>/artifacts/test/<command-id>.running.json
+.gaori/runs/scoped/<run_id>/artifacts/test/.<command-id>.running.lock
 .gaori/runs/scoped/<run_id>/artifacts/test/excerpts/<failure-id>.log
 ```
 
@@ -386,6 +388,7 @@ Standalone mode may write to:
 .gaori/runs/standalone/<UTC-timestamp>[-NNN]/<command-id>.summary.json
 .gaori/runs/standalone/<UTC-timestamp>[-NNN]/<command-id>.summary.md
 .gaori/runs/standalone/<UTC-timestamp>[-NNN]/<command-id>.status.json
+.gaori/runs/standalone/<UTC-timestamp>[-NNN]/<command-id>.running.json
 .gaori/runs/standalone/<UTC-timestamp>[-NNN]/excerpts/<failure-id>.log
 ```
 
@@ -608,6 +611,28 @@ No-agent watchers should suppress duplicate notifications by hashing exactly thi
 10. `raw_log_path`
 
 Other fields (including `attempt_id`) may be present for convenience or attempt correlation, but watcher compatibility is defined strictly by the ten ordered fields above so unchanged evidence produces an identical `status_hash`. Legacy completed artifacts without `attempt_id` remain readable without backfill.
+
+## Running marker contract
+
+For configured/ad-hoc CLI `run` and both MCP start paths (`start_configured_run`, `start_ad_hoc_run`), Gaori writes a separate, non-authoritative `<command-id>.running.json` marker inside the run artifact directory before opening or truncating `raw.log` ([ADR-0024](../architecture-decision-records/README.md#adr-0024-live-running-marker-and-attempt-bound-atomic-publication)). `summarize` never writes a running marker.
+
+```yaml
+attempt_id: 550e8400-e29b-41d4-a716-446655440000
+command_id: unit
+tags:
+  - go
+  - unit
+mode: configured | ad_hoc
+started_at: 2026-06-24T01:01:44.578Z
+timeout_sec: 600
+git_revision: 0123456789abcdef0123456789abcdef01234567 # optional
+git_dirty: false                                       # optional
+```
+
+- **Bounded redacted metadata only**: configured redaction applies to `command_id` and `tags` (sorted and deduplicated) and payloads are bounded to 64 KiB (`safety.MaxSummaryBytes`). The marker never carries an ephemeral MCP `invocation_id`, static ETA, child `command_argv`, or unredacted values. `started_at` and optional `git_revision`/`git_dirty` are captured once immediately before publishing the marker and passed into execution so the marker and final `summary.json` report identical start time and Git provenance (provenance failure never blocks execution).
+- **Fixed-slot writer serialization and conditional unlink (R4-06)**: on Unix, fixed-path `--run-id` runs acquire `LOCK_EX|LOCK_NB` on `.<command-id>.running.lock` (`O_CREATE|O_RDWR`, `O_CLOEXEC`, never unlinked during normal operation) inside `os.Root` before creating any marker or opening/truncating `raw.log`, then probe any existing `<command-id>.running.json` once with `LOCK_SH|LOCK_NB` (immediately closed, compatible with concurrent reader `LOCK_SH` probes, failing closed with exit `3` on live contention). Runs then create `.<command-id>.running.tmp-<16hex>` (`O_CREATE|O_EXCL|O_RDWR`, `O_CLOEXEC`), take `LOCK_EX` on its open descriptor, write the marker, and atomically rename it onto `<command-id>.running.json` inside `os.Root` before opening `raw.log`. Standalone and `--output-dir` runs use the same pre-raw-log temp + `LOCK_EX` + rename flow without `.<command-id>.running.lock`. Both descriptors remain close-on-exec so child commands and surviving descendants never inherit locks. `<command-id>.running.json` is unlinked only after `status.json` publication succeeds and `os.SameFile` confirms the marker path still resolves to the writer's own inode. Fixed-path `--run-id` `summarize` joins the `.running.lock` + `LOCK_SH|LOCK_NB` check (exit `3` on live contention) and unlinks any stale unlocked marker only after `status.json` publication succeeds while still holding `.running.lock`.
+- **Error-path marker retention (R4-07)**: failures before marker publication remove only the unpublished temp file and leave existing slot files untouched. Any error after `<command-id>.running.json` is published (before `summary.json` or when `status.json` publication fails) releases locks and retains the unlocked `<command-id>.running.json` on disk without touching any earlier `status.json`, so observers classify the slot as `abandoned` rather than falling back to an older attempt's `status.json` (`GAORI-REQ-RQMEM-007`). Subsequent reruns atomically replace the stale marker.
+- **Platform, filesystem, durability, and retention limits**: on `flock`-unsupported network filesystems (`ENOTSUP`/`ENOLCK`) and non-Unix builds, Gaori writes the bounded redacted marker unlocked without failing with exit `3` and skips fixed-path `summarize` stale-marker unlink so an unprobed live marker cannot be deleted; fixed-slot concurrent exit-`3` enforcement is Unix-only. Per-file and directory `fsync` are explicit non-goals (temp+rename gives process-crash atomic visibility only), and Windows rename-over-open-reader OS sharing limits apply. `gaori clean`, `runs list`, and historical insights never treat `<command-id>.running.json` as completed evidence and continue skipping incomplete standalone directories without `status.json`.
 
 ## Failure and degraded extraction policy
 
