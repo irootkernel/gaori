@@ -1,16 +1,16 @@
 # OBSRV CLI Observation Profile Dossier
 
 - Roadmap epic: `OBSRV`
-- Owner: Gaori team; the Aquarium plugin's maintainers own the consumer update that gates `OBSRV-006`
+- Owner: Gaori team. The four-host `irootkernel/aquarium` plugin maintainers own the consumer update that gates `OBSRV-006`.
 - Sequence: `OBSRV-001 -> OBSRV-002 -> OBSRV-003 -> OBSRV-004 -> OBSRV-005 -> OBSRV-006 -> OBSRV-007`
 - Related epics: completed [`LIVEM`](../roadmap/README.md#livem-live-running-marker-and-attempt-bound-publication) ([`ADR-0024`](../architecture-decision-records/README.md#adr-0024-live-running-marker-and-attempt-bound-atomic-publication)) supplies atomic publication, `attempt_id` and the running marker; [`CTXRF`](TODO-CTXRF.md) adds context refs to the read output
-- Reserved identifiers: `ADR-0025` and the `GAORI-REQ-RQOBS-*` requirement family, both written by `OBSRV-001`
+- Contract: accepted [ADR-0025](../architecture-decision-records/README.md#adr-0025-cli-observation-profile-and-enveloped-read-only-json) and planned [RQOBS requirements](../specs/README.md#rqobs-cli-observation-profile), recorded by `OBSRV-001`.
 
-This dossier is planning guidance. It does not change current binary behavior, and nothing in it is a current contract until `OBSRV-001` records the ADR and requirements.
+This dossier owns cross-task delivery guidance. `ADR-0025` and `RQOBS` define the intended behavior. The observation profile is pending implementation.
 
 ## Scope source
 
-The scope comes from Master's decisions of 2026-11-28 and 2026-11-29 on the Gul single-cockpit direction. They are recorded in Appendix A (decision record) of the shared interface specification: Gul repository (`irootkernel/gul`), `docs/aquarium-interfaces/README.md`, "Aquarium interface set v1", commit `a53dd0f35e14e687559f7a7f0cc8e32e719ea712`. The D numbers below refer to that record. I4 in that set is the CLI observation profile. This registration is a plan only; it authorizes no implementation, release, push or installation.
+The scope comes from Master's decisions on the Gul single-cockpit direction. The shared specification is `irootkernel/gul`, `docs/aquarium-interfaces/README.md`, *Aquarium interface set v1*, Rev 1.5.0, commit `2f75708eacd933c62acf1fbc62af95309bfbb529`. The D numbers below refer to Appendix A of that revision. I4 defines the CLI observation profile. Master accepted the Gaori design on 2026-12-06.
 
 Where this dossier and that specification disagree on a cross-tool rule, the specification wins and this dossier is corrected.
 
@@ -25,9 +25,11 @@ Decisions that shape this epic:
 | D7 | The I4 envelope is an optional profile that Gaori adopts under D2. |
 | D8 | Error metadata is a static per-code table (code, exit, `action_class`, `retryable`) in the handshake. Gul never forwards message text. `message_key` is optional. |
 | D16 | Gul is read-only toward Gaori. |
-| D17 | ADR bodies, requirement text and current-behavior documents belong to this epic's first task. |
+| D17 | `OBSRV-001` records the ADR and requirements. The behavior tasks synchronize current-behavior documentation as their changes land. |
 | D18 | Master approved Gaori's own answers: `read_schemas` lists exactly the commands that emit the envelope in that binary; `runs list` gets a bounded default and maximum in human and JSON modes and rejects `--limit 0`, amending `GAORI-REQ-RQCLI-013`; the envelope covers the D2 command list plus `runs show`; `runs list --output-dir` is dropped. |
 | D29 | A read declares its cache and lock effects in the handshake entry's `local_effects`; the list is closed. |
+| D31 | The owning task settles the contract gaps from the registration review. The review table below tracks the accepted decisions and their downstream application. |
+| D51 | Rev 1.5.0 adds per-command `target`, closed policy-key validation and the declared/registered schema intersection. Required area reads must be present. Target-less reads use a fixed neutral non-repository working directory. |
 
 ## Goal and purpose
 
@@ -37,118 +39,78 @@ Give a same-user local observer one versioned, bounded and fail-closed way to re
 
 ### Command matrix
 
-`OBSRV-001` locks this matrix in `ADR-0025` and the `RQOBS` requirements. "Remote" is the handshake's remote-eligibility flag: an observer such as Gul invokes only remote-eligible commands, with the `--repo` target flag and non-path selectors. A path-taking flag on a remote-eligible command (`--config`) is local-only.
-
-| Command | Envelope at cutover | Remote | Authorities to amend or govern |
-| --- | --- | --- | --- |
-| `version --json` | Handshake: `name`, `version`, `read_schemas`, `errors` | Yes | `GAORI-REQ-RQDEV-003` |
-| `runs list --json` | Yes | Yes | `GAORI-REQ-RQCLI-013` |
-| `runs show --json` (new) | Born enveloped | Yes | New `RQOBS` requirement |
-| `runs stats --json` | Yes | Yes; `--config` local-only | `GAORI-REQ-RQINS-004`, `ADR-0020` |
-| `runs estimate --json` | Yes | Yes; `--config` local-only | `GAORI-REQ-RQINS-004`, `ADR-0020` |
-| `excerpt <run> <failure-id> --json` (new, run-addressed) | Born enveloped | Yes | `GAORI-REQ-RQCLI-005` |
-| `excerpt --summary <path> <failure-id> --json` (legacy) | Yes | No; `--summary` takes a path | `GAORI-REQ-RQCLI-005` |
-| `config check --json` | Yes | Yes; `--config` local-only | `GAORI-REQ-RQCLI-010`, `GAORI-REQ-RQCFG-007` |
-| `config check --sample <raw-log> --json` | Yes | No; `--sample` reads a raw log | `GAORI-REQ-RQSEC-006`, `ADR-0015` |
-| `parsers list --json` | Yes | Yes | `GAORI-REQ-RQCLI-014`, `ADR-0014` |
-| `parsers catalog --json` | Yes | Yes | `GAORI-REQ-RQCLI-015`, `ADR-0019`, [Aquarium parser handoff](../handoffs/aquarium-test-framework-parser.md) |
-| `parsers detect <raw-log> --json` | Yes | No; reads a raw log | `GAORI-REQ-RQCLI-014`, `GAORI-REQ-RQEXT-008`, `ADR-0014` |
-| `rules …`, `clean`, `run`, `summarize` | No; outside I4, current JSON unchanged | No | `ADR-0002`, `ADR-0010`, `GAORI-REQ-RQCLI-009`, `GAORI-REQ-RQRUL-*`, `GAORI-REQ-RQCLE-004` |
+The [ADR-0025 command matrix](../architecture-decision-records/README.md#i4-command-matrix-envelopes-and-handshake) defines the exact nine schemas, first envelope, target, remote eligibility, local flags, and lock declarations. `runs show` and run-addressed `excerpt` are born enveloped in `OBSRV-004`. Existing read commands and the legacy path-addressed excerpt move in `OBSRV-006`.
 
 ### Envelope and handshake
 
-- The envelope's top-level key is `schema`, a string of the form `gaori.<document>/v<major>`. Pre-existing document identifiers stay inside `data` unchanged: `gaori-command-stats.v1`, `gaori-command-estimate.v1`, `gaori-parser-catalog.v1`, and the integer `schema_version` of `config check`.
-- A top-level `schema` key alone does not identify the envelope: the released flat `runs stats` and `runs estimate` documents already carry one, with the values `gaori-command-stats.v1` and `gaori-command-estimate.v1`. A dual-reading consumer takes the envelope branch only when the value is one that `read_schemas` lists for that command, of the form `gaori.<document>/v<major>`. It reads a document without the key, or with one of those two pre-envelope identifiers, as the flat shape, and treats an enveloped-form value outside its accepted range, such as an unknown major, as an unknown schema.
-- `tool_version` equals the handshake `version`, including the single leading `v` that `GAORI-REQ-RQDEV-003` requires.
-- Gaori omits the optional wall-clock fields `generated_at` and `source.observed_at`, so read output stays a deterministic function of on-disk state. `source.revision` is a cheap deterministic digest. Gaori has no native counter and omits `source.sequence`.
-- `page` appears only on list output.
-- `version --json` keeps `name` and `version` and adds `read_schemas` and `errors`, the static per-code table of `code`, `exit_code`, `action_class` and `retryable`. `read_schemas` lists exactly the commands that emit the envelope in that binary, with each entry's schema and remote eligibility and, where useful, its local-only flags. It is empty until `OBSRV-004` lands. Every entry whose invocation can probe the running marker (`runs show`, run-addressed `excerpt`, and `runs list` through `--include-running`) declares `local_effects: ["lock"]` for the probe's bounded shared lock (D29). `gaori --version` plain text and `scripts/gaori-toolchain` are unaffected.
-- MCP tool outputs are not wrapped in the envelope.
+Use the [ADR-0025 envelope and handshake rules](../architecture-decision-records/README.md#i4-command-matrix-envelopes-and-handshake). `OBSRV-003` adds `read_schemas: []` and the static `errors` table to `version --json`. `OBSRV-004` and `OBSRV-005` advertise only `excerpt` and `runs show`. `OBSRV-006` advertises all nine. The exact admitted schema value selects the envelope decoder. The released flat stats and estimate schema identifiers retain their flat decoder.
 
 ### Errors
 
-- When `--json` is in effect for an I4 command, a non-zero exit comes with an error envelope on stdout carrying a stable typed `code`. Diagnostic detail stays on stderr. No message in the envelope echoes input, so untrusted artifact paths and strings never cross a remote boundary. This matches the non-reflective MCP error path of [ADR-0016](../architecture-decision-records/README.md#adr-0016-finished-on-disk-evidence-is-readable-through-mcp-live-state-stays-session-local).
-- `config check` keeps failing closed with exit `2` when `.gaori/tester.yaml` is absent (`GAORI-REQ-RQCLI-010`). The typed code `config_not_found`, class `empty` in the error table, applies to the default path only, so an observer can show "no configured commands". A missing explicit `--config` stays a distinct error.
-- `retryable` is `true` only when the identical read is safe to repeat and may then succeed with no other change, such as a status and summary mismatch while a running lock is held. The error body and the handshake table agree.
-- `run` and `summarize` keep their current exit-`2` output. `OBSRV-001` specifies the behavior for an error raised before the subcommand is known.
+Use the [ADR-0025 error table and pre-dispatch rules](../architecture-decision-records/README.md#typed-errors-and-pre-dispatch-behavior). Only `publish_in_progress` is retryable. `config_not_found` covers the missing default path, and `config_path_not_found` covers the missing explicit path. A valid config with an unknown stats or estimate command ID yields `invalid_arguments`. Preserve existing exit codes and the non-I4 stdout boundary, including MCP's JSON-RPC stream.
 
 ### Artifact extensions
 
-- Additive `status.json` fields, all outside `status_hash`: a schema identifier, optional `git_revision` and `git_dirty`, nullable `duration_ms`, and `redaction_configured`. The ten `status_hash` inputs of [ADR-0005](../architecture-decision-records/README.md#adr-0005-status-json-is-the-watcher-boundary) and `GAORI-REQ-RQWAT-002` stay unchanged, and legacy unversioned artifacts stay readable without backfill. `ADR-0025` narrowly amends [ADR-0020](../architecture-decision-records/README.md#adr-0020-artifact-derived-executable-calculations-power-run-status-insights) for these fields.
-- `redaction_configured` means only that at least one compiled redaction pattern was applied to surfaced fields. It makes no claim about completeness or effectiveness.
-- `duration_ms` is `null`, never `0`, in `status.json` for `summarize` runs and legacy artifacts. `summary.json` currently emits a non-nullable `duration_ms` that is `0` for `summarize`; `OBSRV-001` defines the per-artifact semantics and whether an omitted field and `null` are equivalent.
-- Per-failure `excerpt_sha256` in `summary.json`, authenticated transitively by `summary_sha256` in `status.json`.
+`OBSRV-002` adds `schema: "gaori-status.v1"`, the optional atomic `git_revision`/`git_dirty` pair, nullable `duration_ms`, and `redaction_configured` outside the ten watcher hash inputs. `summarize` writes explicit `null` in status and retains `0` in the summary. Legacy status omission and `null` are equivalent. `redaction_configured` reports whether the config contains any redaction patterns. The summary adds per-failure `excerpt_sha256`, authenticated by `summary_sha256` in status. The [ADR-0025 artifact rules](../architecture-decision-records/README.md#artifact-extensions-and-verified-run-reads) define the exact fields and legacy handling.
 
 ### Run-addressed reads
 
-- `runs show` and run-addressed `excerpt` take the run's native identifier as an operand, never an artifact path. The standalone form is `<UTC-stamp>[-NNN]` and the scoped form is `scoped.<run-id>.<command-id>`; `CTXRF` defines the matching `aq:gaori:run` ref.
-- `runs show` validates `status_hash`, `summary_sha256`, and equality of metadata duplicated between `status.json` and `summary.json` (`git_revision`, `git_dirty`, `duration_ms`, `attempt_id`), as `insights.validateSummary` does.
-- Run-addressed `excerpt` uses rooted, bounded reads, verifies the chain `status.json -> summary.json -> excerpt_sha256`, and fails closed on a mismatch. `OBSRV-001` defines the behavior for a legacy summary without the digest.
-- `excerpt_sha256` also makes the pre-existing scoped excerpt collision in [deferred feedback](../deferred-feedback/README.md#scoped-run-excerpt-filename-collision-across-commands) fail closed on verified reads. It does not change the excerpt path layout.
-- Both commands classify liveness from the `LIVEM` marker by the [ADR-0024 classification table](../architecture-decision-records/README.md#classification-table-and-gaori-req-rqmem-007-preservation).
-- `--output-dir` evidence stays reachable only through the legacy path-addressed `excerpt`.
+`runs show` and run-addressed `excerpt` take the native identifier and support `--attempt-id <uuid>`. `runs show` emits `native_id` and verified `failures[]` with excerpt hashes where available, and omits `command_argv`. Use the [ADR-0025 read and wire mappings](../architecture-decision-records/README.md#artifact-extensions-and-verified-run-reads) for status/summary verification, liveness, flag exclusions, and legacy evidence. A missing legacy excerpt digest yields `excerpt_unverified_legacy`. A digest mismatch, including the [scoped excerpt collision](../deferred-feedback/README.md#scoped-run-excerpt-filename-collision-across-commands), yields `artifact_integrity_error`. The legacy local `--summary` form can read `--output-dir` evidence.
 
 ### Listing
 
-- `runs list` gains `--scope standalone|scoped|all` and `--run-id`. The default scope stays `standalone`, matching `clean`. Entries carry `scope` and a nullable `run_id`.
-- `status` stays terminal-or-null. Running state appears in a separate opt-in `liveness` field (`--include-running`), never as a `running` status value.
-- From the cutover release, `runs list` has a bounded default and maximum page size in both human and JSON modes, rejects `--limit 0` with exit `2`, and pages with an opaque keyset cursor. Human output states when more results exist. `OBSRV-001` fixes the numbers within the interface set's limits.
-- The total sort key is `(scope, sort_time, run_key, command_id)`. Cursors are bound to a digest of the active selectors. Duplicate-free paging is guaranteed for immutable standalone runs only; a scoped rerun can move between pages.
-- `clean` stays under [ADR-0010](../architecture-decision-records/README.md#adr-0010-cleanup-applies-only-explicit-operator-retention-policy), and `runs stats` and `runs estimate` stay standalone-only under `ADR-0020`.
+The [ADR-0025 listing contract](../architecture-decision-records/README.md#listing-and-paging) fixes selectors, order, revision and cursor semantics. `--run-id` requires explicit `--scope scoped` or `--scope all`. In `OBSRV-005`, `scope`, `run_id`, `liveness`, and `native_id` are opt-in fields so default flat JSON is byte-identical to v0.1.20. `OBSRV-006` exposes all four fields in the envelope, adds cursor paging, defaults to 20 and caps at 50 in both output modes, and rejects `--limit 0` with exit `2`. `status` stays terminal or `null`. The opt-in liveness vocabulary is `running`, `abandoned`, and `unknown`.
 
 ### Release safety before the cutover
 
-Every task before `OBSRV-006` leaves the default output of existing commands byte-compatible, so a release can be cut at any point while `OBSRV-006` is blocked. New selectors and fields on existing flat output are opt-in and additive. Cursor paging, the bounded default, `--limit 0` rejection and `source.revision` become visible on `runs list` only with the envelope in `OBSRV-006`.
+Stage 1 (`OBSRV-001`–`005`) targets `v0.1.21`. The handshake gains two keys, new reads are born enveloped, and existing observation defaults stay byte-compatible. Cursor paging, the bounded default, `--limit 0` rejection, and the list revision become visible in Stage 2 (`OBSRV-006`–`007`), planned for `v0.2.0`. Release authorization is separate from delivery.
 
 ### MCP parity
 
-`OBSRV-001` records one decision per existing MCP tool, so CLI changes do not drift from `ADR-0016` and `ADR-0020`:
-
-- `list_runs`: keep the standalone-only schema and the `--output-dir` rejection, or add opt-in scope, cursor and liveness.
-- `get_command_stats` and `estimate_run`: keep calculation parity with the CLI and the existing structured output shapes.
-- `get_excerpt`: keep it session-only, or add a stateless run-addressed read tool that passes the statelessness rule of `ADR-0016`.
+The [ADR-0025 MCP decisions](../architecture-decision-records/README.md#field-sensitivity-and-unchanged-surfaces) keep MCP outputs outside I4. `list_runs` retains its standalone-only schema and `--output-dir` rejection. `get_command_stats` and `estimate_run` preserve calculation parity and their flat shapes. `get_excerpt` stays session-only.
 
 ### Consumers
 
 Updating another repository or an installed plugin needs separate authorization in its owning repository.
 
-- Gaori source skills and their contract tests: `skills/use-gaori/` and `skills/use-gaori-status/`. Installed copies deploy separately from the binary, so the skills accept both shapes. Their dual-read update lands in `OBSRV-005` and ships in a Gaori release before the cutover release, so Gaori's own consumers also update first (D3).
-- Aquarium plugin, observed in a read-only audit on 2026-11-28: `references/tool-catalog.md` (`gaori version --json`, `gaori --json config check`, `gaori --json runs list`) and `skills/test-setup/references/profiles.md` (`gaori --json parsers list`), plus any `parsers catalog` consumer tied to the Aquarium parser handoff.
-- No other repository under `aquarium-tools/` was found parsing Gaori JSON.
+- Gaori's D3 consumers are `skills/use-gaori/` and `skills/use-gaori-status/` on AGY, Claude Code, Codex, and ZCode. Installed copies deploy separately from the binary. The `OBSRV-005` dual-read update must ship in a Gaori release before cutover.
+- The other D3 consumer is the four-host `irootkernel/aquarium` plugin. The 2026-11-28 read-only audit identified `references/tool-catalog.md` (`gaori version --json`, `gaori --json config check`, `gaori --json runs list`) and `skills/test-setup/references/profiles.md` (`gaori --json parsers list`), plus `parsers catalog` consumers tied to the [Aquarium parser handoff](../handoffs/aquarium-test-framework-parser.md). Aquarium's four-host dual-read update also widens its `supported_gaori_version` check (currently `0.1.x`) for planned `v0.2.0` and coordinates sequencing with legacy `aquarium-for-{claude,glm,grok}` retirement.
+- Gul consumes I4 when its required read set is admitted. Gul is outside the named D3 cutover gate.
 
 ### Security and sensitivity
 
 - Raw logs are never exposed through a remote-eligible command.
 - Summaries and excerpts are size-bounded and pass only the project's configured `redaction.patterns`. Gaori has no built-in secret scanner: empty patterns and config-free ad-hoc runs perform no redaction, unmatched secrets are not guaranteed absent (`ADR-0015`), and literal path locators stay unredacted (`ADR-0003`).
 - Consumers treat derived text as untrusted, best-effort-redacted text, render it escaped, and prefer `status.json` and `runs list` metadata before loading failure details.
+- Apply the [ADR-0025 field sensitivity table](../architecture-decision-records/README.md#field-sensitivity-and-unchanged-surfaces), including server-side allowlist projection for nested fields and denial when a remote DTO is absent.
 
 ## Task objectives
 
 ### `OBSRV-001`
 
-Write `ADR-0025` as `Proposed` and obtain Master's acceptance, and add planned `GAORI-REQ-RQOBS-*` requirements plus the amendments to `GAORI-REQ-RQDEV-003`, `RQCLI-005`, `RQCLI-010`, `RQCLI-013`, `RQCLI-014`, `RQCLI-015` and `RQINS-004`. Lock the command matrix, every schema name, the error-code table with its exit mapping, the page-size numbers, the unknown-schema statement, the MCP parity decisions, and the open points named above (`duration_ms` semantics, legacy summaries without `excerpt_sha256`, errors before dispatch). Cite the interface set by path, version and commit.
+Record the design accepted by Master on 2026-12-06 in `ADR-0025`, the nine planned `RQOBS` requirements, and the seven planned amendments. The ADR locks the I4 matrix, envelopes, exit mapping, artifact and legacy semantics, liveness, paging, projection, MCP boundaries, and cutover. This task delivers the contract documentation.
 
 ### `OBSRV-002`
 
-Add the additive `status.json` fields and per-failure `excerpt_sha256`. Depends on `LIVEM-002`, which owns the publication path these fields are written through.
+Implement `RQOBS-001` and `RQOBS-002` through the `LIVEM-002` writer. Preserve publication order, watcher hash inputs, legacy readability, and the summary evidence budget. Verify execution versus summarize status duration, the optional Git pair, and the excerpt digest. Update the artifact schema documentation when the fields land.
 
 ### `OBSRV-003`
 
-Build the envelope and error-envelope infrastructure and extend `version --json` with `read_schemas` and the error table, leaving `name` and `version` unchanged. This is D3's first step.
+Implement the infrastructure for `RQOBS-003` and `RQOBS-004` and the planned `RQDEV-003` amendment. Expose the complete static error table with `read_schemas: []` while retaining `name`, `version`, plain-text version, and toolchain behavior. Verify the closed handshake and non-reflective errors before any commands are advertised.
 
 ### `OBSRV-004`
 
-Add `runs show` and run-addressed `excerpt`, born enveloped, with digest-chain verification and the marker probe. Depends on `LIVEM-003`.
+After `LIVEM-003`, implement `RQOBS-005` and `RQOBS-006` with the two read schema entries, lock declarations, and sensitivity rules in `RQOBS-003/004/008`. Verify the classification rows, publish window, legacy reads, containment, and excerpt integrity, including the scoped collision. Test two valid attempts sharing `F001` to verify stale selection rejection, and use an absolute failure path with no configured redaction to verify sensitivity handling.
 
 ### `OBSRV-005`
 
-Build the listing engine: scopes, `--run-id`, the total sort key, keyset cursors, opt-in liveness and the `source.revision` digest. Expose only opt-in, additive selectors on the existing flat `runs list` output.
+Build the `RQOBS-007` listing engine with scopes, explicit scoped/all validation for `--run-id`, total order, keyset cursors, liveness probes, and the revision digest. Expose only opt-in additions to flat `runs list` and keep its default bytes and the two-entry handshake. Public paging and list revision land in `OBSRV-006`.
 
-Also update `skills/use-gaori/` and `skills/use-gaori-status/` to read both the flat and the enveloped shape of each D2 command they call, selecting by exact schema value. By this task `ADR-0025` has fixed every schema name and the envelope and listing code exists, so the skill contract tests can use real fixtures: both released flat `runs stats` and `runs estimate` documents, each enveloped form, and an unknown major.
+For `RQOBS-009`, update `skills/use-gaori/` and `skills/use-gaori-status/` for all four hosts to read both flat and enveloped forms by exact schema value. Use fixtures for both released flat stats and estimate documents, enveloped reads, and an unknown major. The verified skill update is input to the earlier Gaori release required by `OBSRV-006`.
 
 ### `OBSRV-006`
 
-Move the D2 commands onto the envelope in one change intended for one release, with stdout error envelopes, the bounded `runs list` default, and synchronized `skills/use-gaori/`, `skills/use-gaori-status/`, [user interface](../user-interface.md), [integration guide](../integration-guide.md), [architecture](../architecture/README.md) and root `README.md`. The skills keep reading both shapes after the cutover, because an installed copy can meet an older binary. Blocked until both named consumer deliveries exist: the Aquarium plugin has released its dual-read update, for which Master's statement is the activation evidence, and a Gaori release already carries the dual-read source skills from `OBSRV-005`. The cutover never ships in the same release as that skill update.
+Move the D2 commands onto the envelope for planned `v0.2.0` with the nine-entry handshake, stdout errors, bounded list paging, and synchronized `skills/use-gaori/`, `skills/use-gaori-status/`, [user interface](../user-interface.md), [integration guide](../integration-guide.md), [architecture](../architecture/README.md), and [root README](../../README.md). The skills keep both decoders after cutover. `OBSRV-006` is blocked until Master confirms the four-host `irootkernel/aquarium` release with dual-read and widened `supported_gaori_version` for `v0.2.0`, and an earlier Gaori release carries the dual-read skills from `OBSRV-005`. The two Gaori changes ship in separate releases.
 
 ### `OBSRV-007`
 
@@ -156,14 +118,15 @@ Complete requirement traceability, the MCP parity regression, documentation and 
 
 ## Review items for first Tasks
 
-An independent review of this registration left the items below for the named tasks. They are recorded under decision D31 and cited by review ID. Each is a gap the owning task must close; none is a current contract.
+`ADR-0025` settles the D31 contract decisions. The implementation work and evidence below belong to the named tasks.
 
-| Review ID | Item | Owning task | Open Master question |
-| --- | --- | --- | --- |
-| R1-16 | Remote delivery of an excerpt depends on a verified run-addressed read. Define the typed integrity or unavailable result, and the disposition of a legacy summary without `excerpt_sha256`, before that detail is offered to an observer. | `OBSRV-001` | None |
-| R4-22, R2-24 | A verified excerpt is bound to the slot's current attempt, and failure numbering restarts with each execution, so `F001` of a later attempt can answer a selection made on an earlier one. Bind `runs show` and run-addressed `excerpt` to the selected attempt, by accepting an expected `attempt_id` or by returning the verified `attempt_id` in every response, and test two individually valid attempts that share a failure ID. | `OBSRV-001`, implemented in `OBSRV-004` | None |
-| R4-19, R1-32 | The sensitivity guidance names no structured path-bearing field. `failure.file` is captured from raw output and can hold an absolute path. Name such fields in the field-sensitivity contract so an observer can keep them on the Mac side, and test a failure with an absolute filename and no configured redaction. | `OBSRV-001` | None |
-| R1-39 | `git_revision` is a planned optional field, not current output. State the first read schema that carries it and what it and `git_dirty` mean for the evidence, and leave an absent value unresolved rather than joined to a commit. | `OBSRV-001` | None |
+| Review ID | Accepted decision | Downstream application |
+| --- | --- | --- |
+| R1-16 | Run-addressed excerpt verifies the digest chain, rejects missing legacy digests with `excerpt_unverified_legacy`, and uses `artifact_integrity_error` for a mismatch. | `OBSRV-002` writes the digest. `OBSRV-004` verifies the read and tests the legacy and mismatch paths. |
+| R4-22, R2-24 | Both reads return the verified attempt and accept an expected attempt. A mismatch or absent expected legacy attempt yields `attempt_mismatch`. | `OBSRV-004` verifies two valid attempts sharing `F001`. |
+| R4-19, R1-32 | Mac-only path fields and the per-read server-side allowlist define remote projection. | `OBSRV-004` verifies the read with an absolute filename and no configured redaction. |
+| R1-39 | The captured Git pair first appears in `gaori.runs-show/v1` and then `gaori.runs-list/v1`. An absent pair stays unresolved. | `OBSRV-002` writes the pair, `OBSRV-004` and `OBSRV-006` surface it. |
+| R1-27 | Local reads preserve longer native IDs. The I5 ref format caps the native part at 187 bytes and the full ref at 256 bytes. | [CTXRF](TODO-CTXRF.md) enforces these limits at ref emission. |
 
 ## Required actions
 
@@ -181,11 +144,11 @@ An independent review of this registration left the items below for the named ta
 - Do not change `gaori run --json`, `summarize --json`, `rules` or `clean` output under this epic.
 - Do not wrap MCP tool outputs in the CLI envelope.
 - Do not add `runs list --output-dir`, a central run index, or discovery of external output directories. This is a recorded non-goal.
-- Do not expose raw logs, or accept an artifact path, through a remote-eligible command.
+- Do not expose raw logs or accept artifact paths through a remote invocation.
 - Do not echo untrusted input in a stdout error envelope.
 - Do not start, cancel or control runs for an observer. If remote execution is ever revisited, only configured commands with step-up re-authentication through the execution owner or an attached per-repository `gaori mcp` session are viable; never remote ad-hoc execution or cross-process cancellation.
 - Do not modify the Aquarium plugin or any other repository, and do not infer release, installation, push or runtime activation authority from this dossier.
 
 ## Acceptance
 
-Each task completes after its roadmap verification passes. `OBSRV-006` activates only after both consumer prerequisites are confirmed. The epic completes when `ADR-0025` is accepted, the `RQOBS` requirements and amendments are implemented and mapped to named tests in the [requirements-to-test matrix](../requirements-test-matrix.md), the documents and skills are synchronized, and `make test` and `git diff --check` pass. D3 needs at least two Gaori releases: `read_schemas` and the dual-read source skills ship before the release that carries the cutover. Each release needs its own authorization. Before closeout, promote durable content to the specifications, ADRs, architecture, integration guide and user interface, then delete this dossier and replace the roadmap `Detailed SOT` link with `Canonical Outcomes` links.
+Each task completes after its roadmap verification passes. The `OBSRV-006` activation conditions are the released four-host Aquarium update confirmed by Master and an earlier Gaori release with the dual-read skills. Epic completion requires implemented `RQOBS` requirements and amendments mapped to named tests in the [requirements-to-test matrix](../requirements-test-matrix.md), synchronized documentation and skills, and passing `make test` and `git diff --check`. Each Gaori release needs its own authorization. At closeout, promote durable content to the specifications, ADRs, architecture, integration guide, and user interface, delete this dossier, and replace the roadmap `Detailed SOT` link with `Canonical Outcomes` links.

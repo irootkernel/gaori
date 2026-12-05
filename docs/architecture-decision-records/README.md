@@ -1,7 +1,7 @@
 # Gaori Architecture Decision Records
 
-Status: Accepted decisions through `ADR-0024`; `ADR-0021` is implemented through `LOMEM`; `ADR-0023` is accepted with its run/summarize adapter delivered in source by `FLOG-009`, its parser-detection adapter by `FLOG-010`, its authoring-tool adapter by `FLOG-011` and its replacement resource smoke by `FLOG-012`, completing `FLOG`; `ADR-0022` is reserved for the abandoned branch proposal; `ADR-0024` is accepted by Master during `LIVEM-001`, with atomic ordered publication and `attempt_id` delivered in source by `LIVEM-002` and the running-marker writer, fixed-slot serialization, and synchronized docs/skills delivered in source by `LIVEM-003`, completing `LIVEM` in source
-Scope: Accepted Gaori decisions, including run-status insights, bounded-memory log processing, complete raw-log analysis, and live running-marker and attempt-bound publication
+Status: Accepted decisions through `ADR-0025`. `ADR-0021` is implemented through `LOMEM`; `ADR-0023` is accepted with its run/summarize adapter delivered in source by `FLOG-009`, its parser-detection adapter by `FLOG-010`, its authoring-tool adapter by `FLOG-011` and its replacement resource smoke by `FLOG-012`, completing `FLOG`; `ADR-0022` is reserved for the abandoned branch proposal; `ADR-0024` is accepted by Master during `LIVEM-001`, with atomic ordered publication and `attempt_id` delivered in source by `LIVEM-002` and the running-marker writer, fixed-slot serialization, and synchronized docs/skills delivered in source by `LIVEM-003`, completing `LIVEM` in source. `ADR-0025` is accepted with `OBSRV` implementation pending.
+Scope: Accepted Gaori decisions, including run-status insights, bounded-memory log processing, complete raw-log analysis, live running-marker and attempt-bound publication, and the planned CLI observation profile
 
 ## ADR status legend
 
@@ -520,6 +520,12 @@ provenance in `LIVEM`). Both are omitted
 for `summarize` and when provenance is unavailable; collection failure never
 changes whether the child command runs or how its result is classified.
 
+[ADR-0025](#adr-0025-cli-observation-profile-and-enveloped-read-only-json)
+narrowly amends the terminal artifact shape for `OBSRV-002`: add `schema`,
+the same optional `git_revision` and `git_dirty` pair, nullable `duration_ms`,
+and `redaction_configured` to `status.json`, all outside `status_hash`.
+Provenance capture and insights calculations retain the rules above.
+
 Revision-scoped statistics compare only the exact stored full object ID and use
 clean samples by default. An explicit `include_dirty` selector adds dirty samples
 with that same object ID to the clean set. Unscoped statistics retain legacy and
@@ -543,8 +549,9 @@ lifecycle, cancellation, recovery, and detailed evidence inspection remain with
 
 - All consumers receive identical calculations from one Go implementation.
 - Existing completed summaries remain valid without backfill. New actual-run
-  summaries receive an additive Git-provenance extension; status and watcher
-  schema shapes remain unchanged.
+  summaries receive an additive Git-provenance extension. `LIVEM` does not add
+  Git provenance to `status.json`. The `OBSRV-002` extension above adds terminal
+  status fields while preserving the ten watcher hash inputs.
 - Statistics are deliberately limited by retained evidence and operator cleanup.
 - Live estimates remain non-durable and cannot address a CLI process or an
   invocation from another or disconnected MCP server.
@@ -849,6 +856,129 @@ The running marker exists solely for read-only out-of-process observation (D16).
 - Fixed-path `--run-id` reruns gain Unix atomic single-writer serialization (exit `3` before opening or truncating artifacts) and atomic multi-file visibility without altering watcher `status_hash` compatibility or legacy artifact readability.
 - Post-publish error paths leave an unlocked marker on disk until replaced by a later rerun or manually removed, preventing older fixed-path `status.json` artifacts from masquerading as the failed attempt's terminal result.
 - Current-behavior docs stay unchanged in `LIVEM-001`; `LIVEM-002` updates the `status.json`/`summary.json` schema and publication-order sections of `docs/architecture/README.md` alongside adding `attempt_id`, and `LIVEM-003` synchronizes `docs/architecture/README.md`, `docs/integration-guide.md`, `docs/user-interface.md`, and `skills/use-gaori/` when activating the marker writer.
+
+## ADR-0025: CLI observation profile and enveloped read-only JSON
+
+Status: Accepted
+Date: 2026-12-06
+Delivery: [OBSRV](../roadmap/README.md#obsrv-cli-observation-profile)
+Requirements: [RQOBS](../specs/README.md#rqobs-cli-observation-profile)
+Implementation: Master accepted the design on 2026-12-06 during `OBSRV-001` planning. Delivery of the CLI and artifact behavior is planned for `OBSRV-002` through `OBSRV-007`.
+
+### Context
+
+Out-of-process observers need a versioned way to read bounded evidence by run and distinguish attempts in a rerunnable slot. [ADR-0024](#adr-0024-live-running-marker-and-attempt-bound-atomic-publication) supplies ordered atomic publication, attempt identity, and the reader classification protocol. Gaori adopts I4 with a consumer-first transition for existing read commands. The upstream authority is `irootkernel/gul`, `docs/aquarium-interfaces/README.md`, *Aquarium interface set v1*, Rev 1.5.0, commit `2f75708eacd933c62acf1fbc62af95309bfbb529`, decisions D2–D5, D7, D8, D16–D18, D29, D31, and D51.
+
+This decision narrowly amends the terminal status artifact shape in [ADR-0020](#adr-0020-artifact-derived-executable-calculations-power-run-status-insights). [ADR-0002](#adr-0002-command-exit-status-is-authoritative), [ADR-0005](#adr-0005-status-json-is-the-watcher-boundary), [ADR-0010](#adr-0010-cleanup-applies-only-explicit-operator-retention-policy), [ADR-0016](#adr-0016-finished-on-disk-evidence-is-readable-through-mcp-live-state-stays-session-local), [ADR-0024](#adr-0024-live-running-marker-and-attempt-bound-atomic-publication), and [`GAORI-REQ-RQWAT-002`](../specs/README.md#rqwat-watcher-status-compatibility) govern command authority, watcher compatibility, cleanup, MCP, and publication. The ten ordered `status_hash` inputs remain unchanged.
+
+### Decision
+
+#### I4 command matrix, envelopes, and handshake
+
+| `command` | `schema` | `target` | `remote` | `local_flags` | `local_effects` | First envelope |
+| --- | --- | --- | --- | --- | --- | --- |
+| `config check` | `gaori.config-check/v1` | `repo` | `true` | `--config`, `--sample` | — | `OBSRV-006` |
+| `excerpt` | `gaori.excerpt/v1` | `repo` | `true` | `--summary` | `lock` | `OBSRV-004` run-addressed, `OBSRV-006` legacy path |
+| `parsers catalog` | `gaori.parsers-catalog/v1` | `none` | `true` | — | — | `OBSRV-006` |
+| `parsers detect` | `gaori.parsers-detect/v1` | `repo` | `false` | — | — | `OBSRV-006` |
+| `parsers list` | `gaori.parsers-list/v1` | `none` | `true` | — | — | `OBSRV-006` |
+| `runs estimate` | `gaori.runs-estimate/v1` | `repo` | `true` | `--config` | — | `OBSRV-006` |
+| `runs list` | `gaori.runs-list/v1` | `repo` | `true` | — | `lock` | `OBSRV-006` |
+| `runs show` | `gaori.runs-show/v1` | `repo` | `true` | — | `lock` | `OBSRV-004` |
+| `runs stats` | `gaori.runs-stats/v1` | `repo` | `true` | `--config` | — | `OBSRV-006` |
+
+Successful JSON reads exit `0` and emit one `{schema, tool_version, source: {revision}, data}` document on stdout. `tool_version` equals the handshake's single-`v` `version`. Only `runs list` adds `page: {next_cursor}`. Omit `generated_at`, `source.observed_at`, and `source.sequence`. Preserve `gaori-command-stats.v1`, `gaori-command-estimate.v1`, `schema_version: "gaori-parser-catalog.v1"`, and config check's integer `schema_version` inside their respective `data` objects.
+
+`source.revision` is `"sha256:<64 lowercase hex>"` over the exact emitted JSON bytes of `data` (plus `page` when present). This is the deterministic I4 read-snapshot change marker (§6.2/§6.3). Artifact integrity and identity use their own digests (`status_hash`, `summary_sha256`, `raw_log_sha256`, `excerpt_sha256`, and signature hashes). `CTXRF-001` (`ADR-0026`) owns D11/R4-21 rules when `context_refs` are surfaced.
+
+`version --json` retains `name` and `version` and adds `read_schemas` and `errors` in `OBSRV-003`. Its plain-text version and the toolchain script retain their current behavior. The closed Gaori `read_schemas[]` keys are `command`, `schema`, `target`, `remote`, and the optional arrays `local_flags` and `local_effects`, omitted when empty. Advertise exactly `[]` in `OBSRV-003`, `excerpt` and `runs show` in `OBSRV-004` and `OBSRV-005`, and all nine in `OBSRV-006`. Sort `read_schemas[]` by `command` and `errors[]` by `code`, both ascending. Sort `local_flags` and `local_effects` lexicographically.
+
+Gul invokes `repo` reads with `--repo` and non-path selectors. For `target: "none"` it passes no target flag and uses a fixed neutral non-repository working directory. A missing required area read, an unrecognized policy key (R1-34), or a target that mismatches §9 makes the tool `incompatible`. The admitted set for each read is `declared ∩ registered` (R1-07/D51). Consumers select the envelope by its exact admitted `schema` value for that command. An absent key or recognized flat identifier uses the flat decoder. An envelope schema or major outside the admitted set fails closed. Interface Set §6.4 examples such as `gaori.parser-detect/v1` and `runs list` with `local_flags: ["--config"]` illustrate shape (§3.2). The matrix above defines Gaori's contract.
+
+#### Typed errors and pre-dispatch behavior
+
+For an enveloped JSON read, a nonzero exit emits one `{schema: "gaori.error/v1", tool_version, error: {code, retryable}}` document on stdout. Human diagnostics go to stderr. The stdout document excludes untrusted input, paths, and diagnostic text. The static `errors[]` table uses exactly `code`, `exit_code`, `action_class`, and `retryable`; each error body agrees with its table entry.
+
+| `code` | `exit_code` | `action_class` | `retryable` | Condition |
+| --- | --- | --- | --- | --- |
+| `artifact_integrity_error` | 3 | `operator_repair` | `false` | Artifact integrity failure, including an excerpt digest mismatch or a scoped excerpt filename collision detected by the digest check |
+| `attempt_mismatch` | 3 | `refresh` | `false` | Requested attempt differs from the verified attempt or legacy evidence lacks it |
+| `config_invalid` | 2 | `operator_repair` | `false` | Invalid configuration |
+| `config_not_found` | 2 | `empty` | `false` | Only the default `.gaori/tester.yaml` is missing |
+| `config_path_not_found` | 2 | `fix_request` | `false` | Explicit `--config <path>` is missing |
+| `cursor_invalid` | 2 | `refresh` | `false` | Invalid or stale paging cursor |
+| `excerpt_unverified_legacy` | 3 | `target_incompatible` | `false` | Legacy summary lacks `excerpt_sha256` for the requested failure |
+| `failure_not_found` | 3 | `target_missing` | `false` | Unknown failure ID on run-addressed `excerpt` |
+| `input_unreadable` | 2 | `fix_request` | `false` | Unreadable local input to `--sample`, `parsers detect`, or `--summary` |
+| `internal_error` | 4 | `operator_repair` | `false` | Gaori internal error |
+| `invalid_arguments` | 2 | `fix_request` | `false` | Invalid request, including an unknown or unconfigured command ID with valid config |
+| `publish_in_progress` | 3 | `retry` | `true` | `status.summary_sha256` mismatch against `summary.json` while the marker lock is held (if `summary_sha256` matches yet duplicated metadata disagrees, emit `artifact_integrity_error`) |
+| `run_not_finished` | 3 | `unavailable` | `false` | Run-addressed excerpt requested for a non-terminal marker row |
+| `run_not_found` | 3 | `target_missing` | `false` | No published run state for the native ID |
+
+Existing CLI failures retain their exit codes. With valid `.gaori/tester.yaml`, an unknown or unconfigured `<command-id>` on `runs stats` or `runs estimate` is `invalid_arguments` (`fix_request`, exit `2`). A legacy `excerpt --summary <path> <failure-id>` for an unknown failure ID is also `invalid_arguments` with exit `2`. Run-addressed `excerpt` uses `failure_not_found` with exit `3` for that case. For `config check`, artifact or read failures that already exit `3` map to `artifact_integrity_error`, and exit `4` maps to `internal_error`.
+
+At `OBSRV-006`, a pre-dispatch failure from global flag parsing or a missing or unknown subcommand emits `gaori.error/v1` (`invalid_arguments`, exit `2`) on stdout only when `--json` is present before `--` and the subcommand token identified after consuming known global options and their values before `--` is missing, unknown, or names one of the nine I4 commands. Non-I4 commands (`run`, `summarize`, `rules`, `clean`, `mcp`, `version`, `help`) never emit a stdout error envelope, and that exclusion takes precedence whenever a non-I4 subcommand is identified before a later flag-parse error. This preserves stderr-only usage errors for `run` and `summarize` and protects MCP's STDIO JSON-RPC stream. Before `OBSRV-006`, stdout error envelopes apply only to `runs show` and run-addressed `excerpt` in JSON mode.
+
+#### Artifact extensions and verified run reads
+
+`OBSRV-002` extends terminal `status.json` outside `status_hash`:
+
+| Field | Contract |
+| --- | --- |
+| `schema` | `"gaori-status.v1"` |
+| `git_revision`, `git_dirty` | An atomic pair (`string, omitempty` and `*bool, omitempty`) matching `summary.json` and the running marker. Omit both for `summarize`, a non-worktree, unresolved `HEAD`, or inspection failure. `gaori.runs-show/v1` (`OBSRV-004`) and `gaori.runs-list/v1` (`OBSRV-006`) first carry this pair. Absence stays unresolved without a live-HEAD join (R1-39). |
+| `duration_ms` | Integer milliseconds ≥ 0 for executed runs and explicit `null` for `summarize`. On legacy unversioned status, omission and `null` are equivalent. `summary.json` keeps its non-nullable `duration_ms` and uses `0` for `summarize`. |
+| `redaction_configured` | Boolean, true iff `len(cfg.Redaction.Patterns) > 0`. Legacy absence or `null` means unknown. This field reports configuration only. |
+
+Write per-failure `excerpt_sha256` as `"sha256:<64 lowercase hex>"` over the published excerpt bytes in `summary.json`. Terminal `status.json` authenticates it transitively through `summary_sha256`. Keep the publication order and existing summary evidence budgets. `runs show` verifies `status_hash`, `summary_sha256`, and duplicated Git, duration, and attempt metadata. It checks `status.duration_ms == summary.duration_ms` for non-null status durations and `len(summary.command_argv) == 0` for null durations in `gaori-status.v1`. It omits `command_argv` from its output, preventing arbitrary host paths and unredacted tokens from reaching observers, including when `redaction_configured: false`.
+
+Use the [ADR-0024 classification table](#classification-table-and-gaori-req-rqmem-007-preservation) and its [reader probe](#reader-protocol-recorded-here-implemented-in-obsrv-004--obsrv-005). Probe only the marker using `LOCK_SH|LOCK_NB`, recheck the inode with `os.SameFile`, and reread status before classifying an abandoned slot. Unsupported locking yields `unknown`. `started_at` is start metadata. The wire mapping applies after verification and expected-attempt validation:
+
+| ADR-0024 state or verified read condition | `runs show <run>` | `excerpt <run> <failure-id>` |
+| --- | --- | --- |
+| Rows 1 and 2. Valid terminal status, with no marker or `status.attempt_id == marker.attempt_id` | Terminal `status`, `liveness` omitted or `null`, and verified `failures[]`. Failure rows carry `excerpt_sha256`, omitted or `null` for a legacy summary without it. | Success with `digest_status: "verified"` after checking the digest chain. Missing legacy digest yields `excerpt_unverified_legacy`. Digest mismatch yields `artifact_integrity_error`. |
+| Row 3 `running`, Row 4 `abandoned`, Row 5 `unknown` | Success with `status: null`, `liveness: "running"` / `"abandoned"` / `"unknown"` respectively, start metadata (`attempt_id`, `command_id`, `tags`, `mode`, `started_at`, `timeout_sec`, optional `git_revision`/`git_dirty`), and empty or absent `failures`. | `run_not_finished` (exit `3`, `unavailable`, `retryable: false`). |
+| `status.summary_sha256` mismatch against `summary.json` while the marker lock is held (matching `summary_sha256` with mismatched metadata yields `artifact_integrity_error`) | `publish_in_progress` (exit `3`, `retry`, `retryable: true`). | `publish_in_progress` (exit `3`, `retry`, `retryable: true`). |
+| Neither marker nor `status.json` | `run_not_found` (exit `3`, `target_missing`, `retryable: false`). | `run_not_found` (exit `3`, `target_missing`, `retryable: false`). |
+
+`publish_in_progress` is the retryable wire representation of ADR-0024's publish-window `running (retryable)` rule. A run-addressed excerpt verifies `status.json` → `summary.json` → `excerpt_sha256` and returns `digest_status: "verified"`, `excerpt_sha256`, `attempt_id`, `failure_id`, `redaction_configured`, and `content`. An excerpt digest mismatch, including a scoped excerpt filename collision, is `artifact_integrity_error` (exit `3`, `operator_repair`, `retryable: false`, R1-16/D8). Keep the existing excerpt path layout. Legacy path-addressed `excerpt --summary <path> <failure-id>` remains available locally.
+
+Both run-addressed reads return the verified `attempt_id` (null or omitted only for pre-`LIVEM` artifacts) and accept optional `--attempt-id <uuid>`. A supplied ID that differs from the verified ID or is absent in legacy evidence yields `attempt_mismatch` (exit `3`, `refresh`, `retryable: false`, R2-24/R4-22). Both commands reject `--run-id`, `--output-dir`, and `--config`. For `excerpt`, combining `--summary` with two positional operands, or combining `--attempt-id` with `--summary`, yields `invalid_arguments` (exit `2`).
+
+`runs show` returns `native_id`, with `<UTC-stamp>[-NNN]` for standalone runs and `scoped.<run-id>.<command-id>` for scoped runs. Use these same forms as operands to both run-addressed commands. Keep reads rooted and bounded to the selected worktree and run, with scoped reads inside `.gaori/runs/scoped/<run_id>/artifacts/test/`. Reject unsafe paths and symlink escapes. Run-addressed reads exclude caller-selected `--output-dir` evidence (D4) and leave raw logs unopened. OBSRV preserves longer local IDs that satisfy native grammar and containment. At I5 ref emission CTXRF enforces the native-ID limit of 187 bytes and the full `aq:gaori:run:<native-id>` limit of 256 bytes (R1-27, Interface Set §7.1).
+
+#### Listing and paging
+
+`OBSRV-005` adds `--scope standalone|scoped|all`, `--include-running`, and the global `--run-id <id>` selector, lifting its rejection for `runs list` and reusing `safety.ValidateArtifactIdentifier`. `--run-id` requires explicit `--scope scoped` or `--scope all`. Both `--scope standalone --run-id <id>` and bare `--run-id <id>` without `--scope` fail with exit `2` (`invalid_arguments`). Default scope is `standalone`. Completed standalone recognition stays aligned with `clean`.
+
+Default `gaori --json runs list` in `OBSRV-005`, with none of `--scope`, `--run-id`, or `--include-running`, omits `scope`, `run_id`, `liveness`, and `native_id` and is byte-identical to `v0.1.20`. Those fields appear in `OBSRV-005` only on opt-in selector queries and always appear in enveloped `gaori.runs-list/v1` rows in `OBSRV-006`. `native_id` uses the same non-path format as `runs show`. `run_id` is nullable. `status` is terminal or `null`. With `--include-running`, non-terminal marker rows carry `status: null` and one of `"running"`, `"abandoned"`, or `"unknown"` in `liveness`. Terminal rows omit `liveness` or use `null` in flat output and use `null` in the envelope. When liveness is not requested, its enveloped value is `null`.
+
+The total sort key is `(scope, sort_time, run_key, command_id)`, with standalone runs newest-first and deterministic tie-breaks. `OBSRV-005` builds the keyset cursor and revision digest. `OBSRV-006` exposes `--cursor <token>` (`v1.<base64url-nopad>`), binds the opaque cursor to a digest of the active selectors, and emits `source.revision`. An invalid or stale token yields `cursor_invalid`. Immutable standalone runs page without duplicates. Scoped reruns can change position between pages. At cutover, the default page size is 20 and the maximum is 50 in both human and JSON output. `--limit 0` yields `invalid_arguments` with exit `2`. `page.next_cursor` is `null` at the end and human output signals whether more results are available. Listing excludes `--output-dir` evidence.
+
+#### Field sensitivity and unchanged surfaces
+
+| Fields or surface | Handling |
+| --- | --- |
+| Raw logs, `remote: false` reads, and invocations with local-only flags | Mac-side only. Exclude their output from remote delivery. |
+| `failure.file`, `stack_top`, `raw_log`, `raw_log_path`, `summary_path`, `summary_json`, `summary_markdown`, `status_json`, `run_dir`, `config_path`, `sample_path`, `excerpt`, `excerpt_path`, and `recurring_failures[].latest_summary_path` | Mac-side path-bearing fields. Exclude them from remote output, including nested occurrences. |
+| `command_id`, `tags`, `signature`, `test_name`, and excerpt `content` | Untrusted, best-effort-redacted text. Render escaped and inert. Flag `redaction_configured: false`. Excerpt content requires the verified run-addressed read. |
+
+For remote reads, project through the server-side allowlist keyed by `(tool, read ID, schema)`, including nested objects and arrays. Deny remote output when no DTO is registered (R1-32, R4-19). Reads remain bounded, safe under concurrent invocation, and free of network calls and changes to user-visible or authoritative state. The matrix declares the bounded advisory `lock` effect where applicable.
+
+`run`, `summarize`, `rules …`, `clean`, `mcp`, and all MCP tool outputs are outside I4. `list_runs` retains its standalone-only schema and rejects `--output-dir` under [`GAORI-REQ-RQMCP-007`](../specs/README.md#rqmcp-session-local-mcp-execution). `get_command_stats` and `estimate_run` retain the flat MCP shapes and the shared calculation engine with standalone-only historical samples. `get_excerpt` remains session-only. Command exit codes remain authoritative, `status.json` remains terminal, and coding agents use MCP `await_run` for waiting.
+
+#### Consumer-first cutover
+
+The named D3 consumers are Gaori's `use-gaori` and `use-gaori-status` source skills on AGY, Claude Code, Codex, and ZCode, and the four-host `irootkernel/aquarium` plugin. Gul is outside the D3 gate. Stage 1 (`OBSRV-001` through `OBSRV-005`) targets `v0.1.21`. It adds the handshake and the born-enveloped reads, preserves existing observation defaults byte-for-byte, and delivers the Gaori dual-read skills in `OBSRV-005`. Stage 2 (`OBSRV-006` and `OBSRV-007`) targets `v0.2.0`; the producer switches the existing reads in one release and emits one format per command per release.
+
+`OBSRV-006` remains blocked until Master confirms the released Aquarium dual-read update and an earlier Gaori release carries the two dual-read source skills. The epic records release targets. Publication requires separate authorization.
+
+### Consequences
+
+- Legacy evidence stays readable without backfill. A remote excerpt requires a verified digest for the selected attempt.
+- Observation keeps existing command authority and fails closed on incompatible schemas, unsafe evidence, and unverifiable reads. Watchers retain their terminal completion boundary.
+- Consumers carry both decoders during staggered installation. Each behavior task synchronizes affected runtime documentation as it lands. `OBSRV-007` completes named executable traceability and the MCP parity regression.
 
 ## Future ADR candidates
 
