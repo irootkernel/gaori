@@ -44,9 +44,28 @@ commands:
 	assertAttemptArtifacts := func(label, summaryRel, statusRel string) {
 		t.Helper()
 		var summary model.Summary
-		readJSONArtifact(t, filepath.Join(repo, filepath.FromSlash(summaryRel)), &summary)
+		summaryPath := filepath.Join(repo, filepath.FromSlash(summaryRel))
+		readJSONArtifact(t, summaryPath, &summary)
 		var status model.Status
-		readJSONArtifact(t, filepath.Join(repo, filepath.FromSlash(statusRel)), &status)
+		statusPath := filepath.Join(repo, filepath.FromSlash(statusRel))
+		readJSONArtifact(t, statusPath, &status)
+		var statusFields map[string]json.RawMessage
+		readJSONArtifact(t, statusPath, &statusFields)
+		if status.Schema != model.StatusSchemaV1 || string(statusFields["redaction_configured"]) != "false" {
+			t.Fatalf("%s schema=%q redaction_configured=%s", label, status.Schema, statusFields["redaction_configured"])
+		}
+		if statusFields["git_revision"] != nil || statusFields["git_dirty"] != nil || summary.GitRevision != "" || summary.GitDirty != nil {
+			t.Fatalf("%s persisted Git provenance in a non-worktree", label)
+		}
+		if label == "summarize" {
+			var summaryFields map[string]json.RawMessage
+			readJSONArtifact(t, summaryPath, &summaryFields)
+			if string(statusFields["duration_ms"]) != "null" || string(summaryFields["duration_ms"]) != "0" {
+				t.Fatalf("summarize duration: status=%s summary=%s", statusFields["duration_ms"], summaryFields["duration_ms"])
+			}
+		} else if status.DurationMS == nil || *status.DurationMS < 0 || *status.DurationMS != summary.DurationMS {
+			t.Fatalf("%s duration mismatch: status=%s summary=%d", label, statusFields["duration_ms"], summary.DurationMS)
+		}
 
 		if !attemptIDPattern.MatchString(summary.AttemptID) {
 			t.Fatalf("%s summary.attempt_id = %q, want UUIDv4", label, summary.AttemptID)
@@ -247,8 +266,8 @@ commands:
 		t.Fatal(err)
 	}
 	summaryBytes = append(summaryBytes, '\n')
-	if bytes.Contains(summaryBytes, []byte("attempt_id")) {
-		t.Fatalf("legacy summary unexpectedly contained attempt_id: %s", summaryBytes)
+	if bytes.Contains(summaryBytes, []byte(`"attempt_id"`)) || bytes.Contains(summaryBytes, []byte(`"excerpt_sha256"`)) {
+		t.Fatalf("legacy summary unexpectedly contained newer fields: %s", summaryBytes)
 	}
 	summaryPath := filepath.Join(runDir, "unit.summary.json")
 	if err := os.WriteFile(summaryPath, summaryBytes, 0o644); err != nil {
@@ -270,13 +289,18 @@ commands:
 		UpdatedAt:         ended,
 	}
 	status.StatusHash = artifacts.ComputeStatusHash(status)
-	statusBytes, err := json.MarshalIndent(status, "", "  ")
+	// The embedded field override omits duration_ms as on the original wire format.
+	statusBytes, err := json.MarshalIndent(struct {
+		model.Status
+		DurationMS *int64 `json:"duration_ms,omitempty"`
+	}{Status: status}, "", "  ")
 	if err != nil {
 		t.Fatal(err)
 	}
 	statusBytes = append(statusBytes, '\n')
-	if bytes.Contains(statusBytes, []byte("attempt_id")) {
-		t.Fatalf("legacy status unexpectedly contained attempt_id: %s", statusBytes)
+	if bytes.Contains(statusBytes, []byte(`"attempt_id"`)) || bytes.Contains(statusBytes, []byte(`"schema"`)) ||
+		bytes.Contains(statusBytes, []byte(`"duration_ms"`)) {
+		t.Fatalf("legacy status unexpectedly contained newer fields: %s", statusBytes)
 	}
 	statusPath := filepath.Join(runDir, "unit.status.json")
 	if err := os.WriteFile(statusPath, statusBytes, 0o644); err != nil {

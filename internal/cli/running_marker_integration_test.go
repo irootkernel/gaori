@@ -366,9 +366,7 @@ redaction:
 		t.Fatal(err)
 	}
 
-	// Capture marker during execution for both configured and ad-hoc runs, then verify
-	// marker fields match final summary.json identically (attempt_id, started_at,
-	// git_revision, git_dirty, redacted command_id and tags).
+	// Compare both CLI modes' marker metadata with the summary and terminal Git provenance.
 	for _, mode := range []model.RunMode{model.RunModeConfigured, model.RunModeAdHoc} {
 		var observedMarker model.RunningMarker
 		var observedRaw []byte
@@ -425,6 +423,14 @@ redaction:
 		}
 		if observedMarker.GitDirty == nil || summary.GitDirty == nil || !*observedMarker.GitDirty || !*summary.GitDirty {
 			t.Fatalf("%s git_dirty mismatch: marker=%v summary=%v", mode, observedMarker.GitDirty, summary.GitDirty)
+		}
+		var status model.Status
+		readJSONArtifact(t, filepath.Join(repo, filepath.FromSlash(res.StatusJSON)), &status)
+		if status.GitRevision != summary.GitRevision || status.GitDirty == nil || *status.GitDirty != *summary.GitDirty {
+			t.Fatalf("%s status Git provenance differs from summary: revision=%q dirty=%v", mode, status.GitRevision, status.GitDirty)
+		}
+		if status.RedactionConfigured == nil || !*status.RedactionConfigured {
+			t.Fatalf("%s redaction configuration flag is not true", mode)
 		}
 		for _, secret := range []string{"tok_secret99", "tok_tag88", "tok_argv77", "invocation_id", "command_argv"} {
 			if strings.Contains(string(observedRaw), secret) {

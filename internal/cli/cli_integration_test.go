@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -57,6 +58,11 @@ func TestConfiguredRunPersistsGitProvenance(t *testing.T) {
 	}
 	if summary.GitRevision != revision || summary.GitDirty == nil || *summary.GitDirty {
 		t.Fatalf("summary provenance = revision %q dirty %v", summary.GitRevision, summary.GitDirty)
+	}
+	var status model.Status
+	readJSONArtifact(t, filepath.Join(repo, filepath.FromSlash(result.StatusJSON)), &status)
+	if status.GitRevision != revision || status.GitDirty == nil || *status.GitDirty {
+		t.Fatalf("status provenance = revision %q dirty %v", status.GitRevision, status.GitDirty)
 	}
 }
 
@@ -187,6 +193,35 @@ func TestConfiguredRunAndExcerpt(t *testing.T) {
 	if !strings.Contains(stdout.String(), "token=<redacted>") {
 		t.Fatalf("expected redacted excerpt output, got %q", stdout.String())
 	}
+	assertKeys := func(fields map[string]json.RawMessage, want ...string) {
+		t.Helper()
+		got := slices.Sorted(maps.Keys(fields))
+		if !slices.Equal(got, want) {
+			t.Fatalf("JSON keys = %v, want %v", got, want)
+		}
+	}
+	readJSONOutput := func(args ...string) map[string]json.RawMessage {
+		t.Helper()
+		stdout.Reset()
+		stderr.Reset()
+		if code := Main(append([]string{"--repo", repo, "--json"}, args...), &stdout, &stderr); code != 0 {
+			t.Fatalf("%v exit=%d: %s", args, code, stderr.String())
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(stdout.Bytes(), &fields); err != nil {
+			t.Fatal(err)
+		}
+		return fields
+	}
+	listing := readJSONOutput("runs", "list")
+	assertKeys(listing, "runs", "skipped_runs")
+	var rows []map[string]json.RawMessage
+	if err := json.Unmarshal(listing["runs"], &rows); err != nil || len(rows) != 1 {
+		t.Fatalf("expected one run row, got %d: %v", len(rows), err)
+	}
+	assertKeys(rows[0], "command_id", "exit_code", "extractor_status", "failure_count", "run_dir", "status", "status_json",
+		"summary_json", "summary_markdown", "tags", "updated_at")
+	assertKeys(readJSONOutput("excerpt", "--summary", summaryJSONPath, "F001"), "content", "excerpt_path", "failure_id")
 }
 
 func TestConfiguredRunRedactsSurfacedMetadata(t *testing.T) {

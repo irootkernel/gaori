@@ -257,6 +257,8 @@ With `--run-id`, artifacts are written under:
 
 Derived artifacts are published atomically via same-directory hidden temporary files (`os.Root` rename) in strict order: `excerpts/*.log` -> `summary.md` -> `summary.json` -> `status.json`. Every run and `summarize` execution echoes a random per-execution `attempt_id` in `summary.json` and `status.json` (and in `<command-id>.running.json` for runs) outside the ten `status_hash` inputs; legacy artifacts without `attempt_id` remain readable without backfill.
 
+New terminal status artifacts use `schema: gaori-status.v1`. They echo the captured Git pair when available and record whether any redaction patterns were configured. Status `duration_ms` matches the summary for executions and is `null` for `summarize`, whose summary keeps `0`. The status `summary_sha256` covers each retained failure's `excerpt_sha256`, which hashes the exact published excerpt bytes. Legacy artifacts can omit these additions.
+
 Consume them in this order:
 
 1. Use the process exit code as the immediate execution result.

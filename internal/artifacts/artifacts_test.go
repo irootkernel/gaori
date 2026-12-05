@@ -702,6 +702,16 @@ func TestComputeStatusHashIgnoresAttemptID(t *testing.T) {
 	if got := ComputeStatusHash(second); got != withoutAttempt {
 		t.Fatalf("status_hash changed when attempt_id differed: got %q want %q", got, withoutAttempt)
 	}
+	dirty, redactionConfigured, durationMS := false, true, int64(120)
+	second.Schema = model.StatusSchemaV1
+	second.GitRevision = strings.Repeat("a", 40)
+	second.GitDirty = &dirty
+	second.DurationMS = &durationMS
+	second.RedactionConfigured = &redactionConfigured
+	second.SummarySHA256 = SHA256([]byte("summary with excerpt_sha256"))
+	if got := ComputeStatusHash(second); got != withoutAttempt {
+		t.Fatalf("status_hash changed when observation metadata was added: got %q want %q", got, withoutAttempt)
+	}
 }
 
 func TestAtomicArtifactPublicationNeverExposesPartialReads(t *testing.T) {

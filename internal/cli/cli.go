@@ -694,6 +694,13 @@ func materializeArtifactsWithWriter(req model.RunRequest, cfg model.Config, path
 		}
 	}
 	metadata := runOutput.Metadata
+	var statusDuration *int64
+	if source == materializationExecutedCommand {
+		if metadata.DurationMS < 0 {
+			return runResult{}, model.NewGaoriError(model.ExitCodeArtifactError, "materialize artifacts", fmt.Errorf("execution duration is negative"))
+		}
+		statusDuration = &metadata.DurationMS
+	}
 	if metadata.AttemptID == "" {
 		attemptID, err := artifacts.NewAttemptID()
 		if err != nil {
@@ -725,13 +732,16 @@ func materializeArtifactsWithWriter(req model.RunRequest, cfg model.Config, path
 		Failures:        cloneFailures(runOutput.Failures),
 		Warnings:        slices.Clone(runOutput.Warnings),
 	}
-	assignExcerptReferences(&summary)
 	redactSummary(&summary, redactor, cfg.NoiseFilters)
+	excerptContents, err := prepareExcerpts(redactor, cfg.NoiseFilters, snapshot, summary.Failures)
+	if err != nil {
+		return runResult{}, err
+	}
 	summary, err = artifacts.BoundSummaryEvidence(summary)
 	if err != nil {
 		return runResult{}, err
 	}
-	excerpts, err := writeExcerpts(redactor, cfg.NoiseFilters, paths, snapshot, summary.Failures)
+	excerpts, err := writeExcerpts(paths, summary.Failures, excerptContents[:len(summary.Failures)])
 	if err != nil {
 		return runResult{}, err
 	}
@@ -742,20 +752,26 @@ func materializeArtifactsWithWriter(req model.RunRequest, cfg model.Config, path
 	if err != nil {
 		return runResult{}, err
 	}
+	redactionConfigured := len(cfg.Redaction.Patterns) > 0
 	statusDoc := model.Status{
-		Status:            runOutput.Status,
-		CommandID:         summary.CommandID,
-		AttemptID:         summary.AttemptID,
-		Tags:              slices.Clone(summary.Tags),
-		ExitCode:          metadata.ExitCode,
-		ExtractorStatus:   summary.ExtractorStatus,
-		SummaryPath:       artifacts.Rel(req.RepoRoot, paths.SummaryJSON),
-		SummarySHA256:     summarySHA,
-		RawLogPath:        relRaw,
-		RawLogSHA256:      rawSHA,
-		FailureSignatures: signatureHashes(summary.Failures),
-		WarningSignatures: warningSignatureHashes(summary.Warnings),
-		UpdatedAt:         time.Now().UTC(),
+		Schema:              model.StatusSchemaV1,
+		Status:              runOutput.Status,
+		CommandID:           summary.CommandID,
+		AttemptID:           summary.AttemptID,
+		Tags:                slices.Clone(summary.Tags),
+		GitRevision:         summary.GitRevision,
+		GitDirty:            summary.GitDirty,
+		DurationMS:          statusDuration,
+		RedactionConfigured: &redactionConfigured,
+		ExitCode:            metadata.ExitCode,
+		ExtractorStatus:     summary.ExtractorStatus,
+		SummaryPath:         artifacts.Rel(req.RepoRoot, paths.SummaryJSON),
+		SummarySHA256:       summarySHA,
+		RawLogPath:          relRaw,
+		RawLogSHA256:        rawSHA,
+		FailureSignatures:   signatureHashes(summary.Failures),
+		WarningSignatures:   warningSignatureHashes(summary.Warnings),
+		UpdatedAt:           time.Now().UTC(),
 	}
 	statusDoc.StatusHash = artifacts.ComputeStatusHash(statusDoc)
 	if err := writeStatus(paths, statusDoc); err != nil {
@@ -827,29 +843,34 @@ func analysisSnapshot(paths model.ArtifactPaths, captured rawevidence.Snapshot, 
 	return rawevidence.Snapshot{Text: text.String(), SHA256: captured.SHA256, TotalBytes: read}, nil
 }
 
-func assignExcerptReferences(summary *model.Summary) {
-	for i := range summary.Failures {
-		summary.Failures[i].Excerpt = filepath.ToSlash(filepath.Join("excerpts", summary.Failures[i].ID+".log"))
-	}
-}
-
-func writeExcerpts(redactor safety.Redactor, noiseFilters []string, paths model.ArtifactPaths, snapshot rawevidence.Snapshot, failures []model.Failure) (map[string]excerptManifestEntry, error) {
-	manifest := make(map[string]excerptManifestEntry, len(failures))
-	for _, failure := range failures {
+func prepareExcerpts(redactor safety.Redactor, noiseFilters []string, snapshot rawevidence.Snapshot, failures []model.Failure) ([]string, error) {
+	candidates := failures[:min(len(failures), safety.MaxSummaryFailures)]
+	contents := make([]string, len(candidates))
+	for i := range candidates {
+		failure := &candidates[i]
 		content, err := excerptContent(snapshot, failure.RawSpan)
 		if err != nil {
 			return nil, err
 		}
 		redacted := safety.FilterNoise(redactor.Apply(content), noiseFilters)
-		redacted = safety.BoundBytes(redacted, safety.MaxExcerptBytes)
+		contents[i] = strings.Clone(safety.BoundBytes(redacted, safety.MaxExcerptBytes))
+		failure.Excerpt = filepath.ToSlash(filepath.Join("excerpts", failure.ID+".log"))
+		failure.ExcerptSHA256 = artifacts.SHA256([]byte(contents[i]))
+	}
+	return contents, nil
+}
+
+func writeExcerpts(paths model.ArtifactPaths, failures []model.Failure, contents []string) (map[string]excerptManifestEntry, error) {
+	manifest := make(map[string]excerptManifestEntry, len(failures))
+	for i, failure := range failures {
 		if err := safety.ValidateArtifactIdentifier("failure id", failure.ID); err != nil {
 			return nil, model.NewGaoriError(model.ExitCodeArtifactError, "write excerpt", err)
 		}
 		excerptPath := filepath.Join(paths.ExcerptsDir, failure.ID+".log")
-		if err := artifacts.WriteExcerpt(paths, excerptPath, redacted); err != nil {
+		if err := artifacts.WriteExcerpt(paths, excerptPath, contents[i]); err != nil {
 			return nil, err
 		}
-		manifest[failure.ID] = excerptManifestEntry{Reference: failure.Excerpt, SHA256: artifacts.SHA256([]byte(redacted))}
+		manifest[failure.ID] = excerptManifestEntry{Reference: failure.Excerpt, SHA256: failure.ExcerptSHA256}
 	}
 	return manifest, nil
 }

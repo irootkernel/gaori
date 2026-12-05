@@ -137,15 +137,16 @@ type RawSpan struct {
 }
 
 type Failure struct {
-	ID        string   `json:"id"`
-	Kind      string   `json:"kind"`
-	Signature string   `json:"signature"`
-	File      string   `json:"file,omitempty"`
-	Line      int      `json:"line,omitempty"`
-	TestName  string   `json:"test_name,omitempty"`
-	RawSpan   RawSpan  `json:"raw_span"`
-	Excerpt   string   `json:"excerpt,omitempty"`
-	StackTop  []string `json:"stack_top,omitempty"`
+	ID            string   `json:"id"`
+	Kind          string   `json:"kind"`
+	Signature     string   `json:"signature"`
+	File          string   `json:"file,omitempty"`
+	Line          int      `json:"line,omitempty"`
+	TestName      string   `json:"test_name,omitempty"`
+	RawSpan       RawSpan  `json:"raw_span"`
+	Excerpt       string   `json:"excerpt,omitempty"`
+	ExcerptSHA256 string   `json:"excerpt_sha256,omitempty"`
+	StackTop      []string `json:"stack_top,omitempty"`
 }
 
 type Warning struct {
@@ -192,21 +193,28 @@ type Summary struct {
 	Warnings          []Warning       `json:"warnings"`
 }
 
+const StatusSchemaV1 = "gaori-status.v1"
+
 type Status struct {
-	Status            RunStatus       `json:"status"`
-	CommandID         string          `json:"command_id"`
-	AttemptID         string          `json:"attempt_id,omitempty"`
-	Tags              []string        `json:"tags"`
-	ExitCode          int             `json:"exit_code"`
-	ExtractorStatus   ExtractorStatus `json:"extractor_status"`
-	SummaryPath       string          `json:"summary_path"`
-	SummarySHA256     string          `json:"summary_sha256"`
-	RawLogPath        string          `json:"raw_log_path"`
-	RawLogSHA256      string          `json:"raw_log_sha256"`
-	FailureSignatures []string        `json:"failure_signatures"`
-	WarningSignatures []string        `json:"warning_signatures"`
-	UpdatedAt         time.Time       `json:"updated_at"`
-	StatusHash        string          `json:"status_hash"`
+	Schema              string          `json:"schema,omitempty"`
+	Status              RunStatus       `json:"status"`
+	CommandID           string          `json:"command_id"`
+	AttemptID           string          `json:"attempt_id,omitempty"`
+	Tags                []string        `json:"tags"`
+	GitRevision         string          `json:"git_revision,omitempty"`
+	GitDirty            *bool           `json:"git_dirty,omitempty"`
+	DurationMS          *int64          `json:"duration_ms"`
+	RedactionConfigured *bool           `json:"redaction_configured,omitempty"`
+	ExitCode            int             `json:"exit_code"`
+	ExtractorStatus     ExtractorStatus `json:"extractor_status"`
+	SummaryPath         string          `json:"summary_path"`
+	SummarySHA256       string          `json:"summary_sha256"`
+	RawLogPath          string          `json:"raw_log_path"`
+	RawLogSHA256        string          `json:"raw_log_sha256"`
+	FailureSignatures   []string        `json:"failure_signatures"`
+	WarningSignatures   []string        `json:"warning_signatures"`
+	UpdatedAt           time.Time       `json:"updated_at"`
+	StatusHash          string          `json:"status_hash"`
 }
 
 type RunningMarker struct {

@@ -863,7 +863,7 @@ Status: Accepted
 Date: 2026-12-06
 Delivery: [OBSRV](../roadmap/README.md#obsrv-cli-observation-profile)
 Requirements: [RQOBS](../specs/README.md#rqobs-cli-observation-profile)
-Implementation: Master accepted the design on 2026-12-06 during `OBSRV-001` planning. Delivery of the CLI and artifact behavior is planned for `OBSRV-002` through `OBSRV-007`.
+Implementation: Master accepted the design on 2026-12-06 during `OBSRV-001` planning. `OBSRV-002` delivered versioned terminal `status.json` metadata and per-failure `excerpt_sha256` (`RQOBS-001`, `RQOBS-002`) in source; remaining CLI and envelope delivery is planned for `OBSRV-003` through `OBSRV-007`.
 
 ### Context
 

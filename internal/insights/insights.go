@@ -242,6 +242,10 @@ func readRegular(repoRoot, path string) ([]byte, error) {
 }
 
 func validateSummary(status model.Status, summary model.Summary) error {
+	versioned := status.Schema == model.StatusSchemaV1
+	if status.Schema != "" && !versioned {
+		return fmt.Errorf("status schema is unsupported")
+	}
 	if len(summary.CommandArgv) == 0 || summary.StartedAt.IsZero() || summary.EndedAt.IsZero() || summary.EndedAt.Before(summary.StartedAt) {
 		return fmt.Errorf("summary does not describe an executed command")
 	}
@@ -262,6 +266,18 @@ func validateSummary(status model.Status, summary model.Summary) error {
 	if (summary.GitRevision == "") != (summary.GitDirty == nil) ||
 		(summary.GitRevision != "" && !fullObjectIDPattern.MatchString(summary.GitRevision)) {
 		return fmt.Errorf("summary Git provenance is invalid")
+	}
+	if versioned || status.GitRevision != "" || status.GitDirty != nil {
+		if status.GitRevision != summary.GitRevision || (status.GitDirty == nil) != (summary.GitDirty == nil) ||
+			(status.GitDirty != nil && *status.GitDirty != *summary.GitDirty) {
+			return fmt.Errorf("status and summary Git provenance do not match")
+		}
+	}
+	if (versioned && status.DurationMS == nil) || (status.DurationMS != nil && *status.DurationMS != summary.DurationMS) {
+		return fmt.Errorf("status and summary durations do not match")
+	}
+	if (versioned && status.AttemptID == "") || (status.AttemptID != "" && status.AttemptID != summary.AttemptID) {
+		return fmt.Errorf("status and summary attempt IDs do not match")
 	}
 	if !slices.Equal(status.FailureSignatures, signatureHashes(summary.Failures)) || !slices.Equal(status.WarningSignatures, warningHashes(summary.Warnings)) {
 		return fmt.Errorf("status signature hashes do not match summary evidence")

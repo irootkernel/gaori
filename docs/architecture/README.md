@@ -139,10 +139,11 @@ numbers and test metadata are unchanged, and raw size alone never degrades
 extraction.
 
 Excerpt materialization slices those absolute byte spans from the same
-analysis text and rejects spans outside it. It then applies the existing
-redaction, noise filtering, byte limit and integrity rules after summary prefix
-selection. No excerpt rereads the raw artifact, and the analysis text is not
-retained after materialization.
+analysis text and rejects spans outside it. For up to 50 candidate failures,
+it applies redaction, noise filtering, and the excerpt byte limit before
+hashing the exact bytes and selecting the summary prefix. Only the selected
+prefix's excerpts are written. No excerpt rereads the raw artifact, and the
+analysis text is not retained after materialization.
 
 The runner returns `RunOutput.Evidence`, containing only the immutable capture
 window, origins, full byte count and accepted-prefix SHA-256. Configured/ad-hoc
@@ -553,6 +554,7 @@ failures:
       start_byte: 88211
       end_byte: 92108
     excerpt: excerpts/F001.log
+    excerpt_sha256: sha256:...
     stack_top:
       - src/foo.ts:42
       - src/foo.test.ts:19
@@ -566,21 +568,26 @@ warnings:
 
 `failure_count` and `warning_count` are the lengths of the retained arrays. After redaction and noise filtering, Gaori keeps the first 50 records of each kind. If either rendered summary file would exceed 64 KiB, including the final JSON newline, Gaori retains the largest fitting failure prefix first and uses the remaining budget for the largest warning prefix. The corresponding truncation field becomes `true`, `extractor_status` becomes `degraded`, and only retained failures receive excerpt files. A truncation field of `false` means no records of that kind were omitted by these summary budgets. `attempt_id` is a random per-execution lowercase UUIDv4 echoed identically in `summary.json` and `status.json` for every run and `summarize` execution; it stays outside the `status_hash` inputs, and legacy artifacts written without `attempt_id` remain readable without backfill.
 
+Each retained failure carries `excerpt_sha256` in `sha256:<64 lowercase hex>` form over the exact published excerpt bytes. The JSON budget includes these digests, and `status.summary_sha256` covers the exact written summary bytes, including its final newline. Older summaries can omit `excerpt_sha256`. Summary `duration_ms` is an integer and is `0` for `summarize`.
+
 ## Console JSON contract
 
 `run` and `summarize` return compact invocation results through `--json`. `summary_markdown` and `summary_json` distinguish the human and structured artifacts, and `extractor_status` names the evidence-quality value consistently with artifact schemas. The pre-existing `summary` and `extractor` keys remain compatibility aliases. These additions do not alter summary JSON, status JSON, or watcher-hash inputs.
 
 ## Status JSON contract
 
-Status JSON is for no-agent polling and should be compact:
+Status JSON is for no-agent polling. The following example shows an execution outside a Git worktree.
 
 ```yaml
+schema: gaori-status.v1
 status: failed | passed | timed_out | killed | internal_error
 command_id: unit
 attempt_id: 550e8400-e29b-41d4-a716-446655440000
 tags:
   - go
   - unit
+duration_ms: 18422
+redaction_configured: false
 exit_code: 1
 extractor_status: precise | partial | degraded | no_match
 summary_path: .gaori/runs/standalone/20260624T010203/unit.summary.json
@@ -594,6 +601,12 @@ warning_signatures:
 updated_at: 2026-06-24T01:02:03Z
 status_hash: sha256:...
 ```
+
+New terminal artifacts use `schema: gaori-status.v1`. For executions, `duration_ms` is a non-negative integer number of milliseconds matching the summary. Materialization fails with artifact exit `3` before publishing derived files if the execution duration is negative. For `summarize`, status `duration_ms` is explicitly `null`.
+
+The optional `git_revision` and `git_dirty` fields form an atomic pair copied from the same start metadata as the summary and running marker. Gaori omits both for `summarize` or when Git provenance is unavailable. `redaction_configured` reports whether the config contains any redaction patterns. An absent or null legacy flag means unknown.
+
+Historical insights require matching Git provenance, attempt ID, and execution duration for versioned artifacts and reject an unsupported status schema with artifact exit `3`. Legacy unversioned artifacts stay readable without backfill. Insights check legacy metadata when present and treat omitted and null legacy durations identically.
 
 ### Watcher hash input set
 

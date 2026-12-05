@@ -158,6 +158,7 @@ func TestLoadCommandStatsSeparatesOutcomesAndBoundsRecurringFailures(t *testing.
 
 func TestLoadCommandStatsFailsClosedOnInconsistentEvidenceWithoutRawLog(t *testing.T) {
 	t.Parallel()
+	clean, dirty, differentDuration := false, true, int64(2000)
 	for _, test := range []struct {
 		name          string
 		mutate        func(*model.Status, *model.Summary)
@@ -175,6 +176,28 @@ func TestLoadCommandStatsFailsClosedOnInconsistentEvidenceWithoutRawLog(t *testi
 		{name: "raw log locator", mutate: func(status *model.Status, _ *model.Summary) {
 			status.RawLogPath = ".gaori/runs/standalone/other/unit.raw.log"
 			status.StatusHash = artifacts.ComputeStatusHash(*status)
+		}},
+		{name: "unsupported status schema", mutate: func(status *model.Status, _ *model.Summary) {
+			status.Schema = "gaori-status.v2"
+		}},
+		{name: "status Git revision", resyncSummary: true, mutate: func(status *model.Status, summary *model.Summary) {
+			summary.GitRevision, summary.GitDirty = revisionA, &clean
+			status.GitRevision, status.GitDirty = revisionB, &clean
+		}},
+		{name: "status Git dirty state", resyncSummary: true, mutate: func(status *model.Status, summary *model.Summary) {
+			summary.GitRevision, summary.GitDirty = revisionA, &clean
+			status.GitRevision, status.GitDirty = revisionA, &dirty
+		}},
+		{name: "status half Git pair", resyncSummary: true, mutate: func(status *model.Status, summary *model.Summary) {
+			summary.GitRevision, summary.GitDirty = revisionA, &clean
+			status.GitRevision = revisionA
+		}},
+		{name: "status duration", mutate: func(status *model.Status, _ *model.Summary) {
+			status.DurationMS = &differentDuration
+		}},
+		{name: "status attempt ID", resyncSummary: true, mutate: func(status *model.Status, summary *model.Summary) {
+			summary.AttemptID = "11111111-1111-4111-8111-111111111111"
+			status.AttemptID = "22222222-2222-4222-8222-222222222222"
 		}},
 		{name: "revision without dirty state", resyncSummary: true, mutate: func(_ *model.Status, summary *model.Summary) {
 			summary.GitRevision = revisionA
@@ -236,6 +259,51 @@ func TestLoadCommandStatsFailsClosedOnInconsistentEvidenceWithoutRawLog(t *testi
 	stats, err := LoadCommandStats(repo, "unit", selector, 20)
 	if err != nil || stats.ObservedTerminalCount != 1 {
 		t.Fatalf("missing raw log should not be opened: stats=%+v err=%v", stats, err)
+	}
+}
+
+func TestValidateSummaryObservationMetadata(t *testing.T) {
+	t.Parallel()
+	clean := false
+	started := time.Date(2026, time.August, 1, 0, 0, 0, 0, time.UTC)
+	const attemptID = "11111111-1111-4111-8111-111111111111"
+	summary := model.Summary{
+		Status: model.RunStatusPassed, CommandID: "unit", ExtractorStatus: model.ExtractorStatusNoMatch,
+		StartedAt: started, EndedAt: started.Add(time.Second), DurationMS: 1000,
+		CommandArgv: []string{"true"}, AttemptID: attemptID, GitRevision: revisionA, GitDirty: &clean,
+	}
+	const schema = `"schema":"` + model.StatusSchemaV1 + `"`
+	const git = `"git_revision":"` + revisionA + `","git_dirty":false`
+	const attempt = `"attempt_id":"` + attemptID + `"`
+	const duration = `"duration_ms":1000`
+	for _, test := range []struct {
+		name       string
+		metadata   string
+		withoutGit bool
+		wantError  bool
+	}{
+		{name: "legacy omitted"},
+		{name: "legacy null duration", metadata: `"duration_ms":null`},
+		{name: "versioned matching", metadata: schema + "," + git + "," + attempt + "," + duration},
+		{name: "versioned without Git provenance", metadata: schema + "," + attempt + "," + duration, withoutGit: true},
+		{name: "versioned null duration", metadata: schema + "," + git + "," + attempt + `,"duration_ms":null`, wantError: true},
+		{name: "versioned omitted duration", metadata: schema + "," + git + "," + attempt, wantError: true},
+		{name: "versioned omitted Git pair", metadata: schema + "," + attempt + "," + duration, wantError: true},
+		{name: "versioned omitted attempt", metadata: schema + "," + git + "," + duration, wantError: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			status := model.Status{Status: summary.Status, CommandID: summary.CommandID, ExtractorStatus: summary.ExtractorStatus}
+			if err := json.Unmarshal([]byte("{"+test.metadata+"}"), &status); err != nil {
+				t.Fatal(err)
+			}
+			candidate := summary
+			if test.withoutGit {
+				candidate.GitRevision, candidate.GitDirty = "", nil
+			}
+			if err := validateSummary(status, candidate); (err != nil) != test.wantError {
+				t.Fatalf("validateSummary error = %v, want error = %v", err, test.wantError)
+			}
+		})
 	}
 }
 

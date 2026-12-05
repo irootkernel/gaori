@@ -93,6 +93,130 @@ func TestMaterializeArtifactsExtractionErrorContract(t *testing.T) {
 	}
 }
 
+func TestMaterializeArtifactsRejectsNegativeExecutionDuration(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	paths, err := artifacts.PreparePaths(repo, "", "fixed", "unit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := []byte("Error: retained raw evidence\n")
+	rawSHA, err := writeTestRawLog(paths, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := model.RunOutput{
+		Metadata: model.RunMetadata{CommandID: "unit", Parser: "generic", ExitCode: 1, DurationMS: -1},
+		Status:   model.RunStatusFailed,
+		Evidence: capturedTestEvidence(t, raw),
+	}
+	_, err = materializeArtifacts(model.RunRequest{RepoRoot: repo}, model.Config{}, paths, rawSHA,
+		artifacts.Rel(repo, paths.RawLogPath), output, nil, materializationExecutedCommand)
+	if err == nil || model.ExitCodeFor(err) != int(model.ExitCodeArtifactError) {
+		t.Fatalf("materialization error = %v, want artifact error", err)
+	}
+	if got, err := os.ReadFile(paths.RawLogPath); err != nil || !bytes.Equal(got, raw) {
+		t.Fatalf("raw log was not retained: %q, %v", got, err)
+	}
+	for _, path := range []string{paths.SummaryMD, paths.SummaryJSON, paths.StatusJSON} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("expected no derived artifact at %s: %v", path, err)
+		}
+	}
+}
+
+func TestMaterializeArtifactsBudgetsExcerptDigests(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	paths, err := artifacts.PreparePaths(repo, "", "fixed", "unit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := "token=secret\nnoise: omit\n" + strings.Repeat("x", safety.MaxExcerptBytes)
+	raw := []byte(first + "\nsecond")
+	rawSHA, err := writeTestRawLog(paths, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relRaw := artifacts.Rel(repo, paths.RawLogPath)
+	const attemptID = "11111111-1111-4111-8111-111111111111"
+	failures := []model.Failure{
+		{ID: "F001", Signature: "first", Excerpt: "excerpts/F001.log", RawSpan: model.RawSpan{EndByte: len(first)}},
+		{ID: "F002", Signature: "second", Excerpt: "excerpts/F002.log", RawSpan: model.RawSpan{StartByte: len(first) + 1, EndByte: len(raw)}, StackTop: []string{""}},
+	}
+	withoutDigests := model.Summary{
+		Status: model.RunStatusFailed, CommandID: "unit", Parser: "generic", ExitCode: 1, AttemptID: attemptID,
+		RawLog: relRaw, RawLogSHA256: rawSHA, ExtractorStatus: model.ExtractorStatusPrecise,
+		Failures: failures, FailureCount: len(failures),
+	}
+	wire, err := json.MarshalIndent(withoutDigests, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Both candidates fit exactly without digests, including the final newline.
+	failures[1].StackTop[0] = strings.Repeat("x", safety.MaxSummaryBytes-len(wire)-1)
+	cfg := model.Config{
+		NoiseFilters: []string{"noise: omit"},
+		Redaction: model.RedactionConfig{Patterns: []model.RedactionPattern{
+			{Name: "token", Regex: "secret", Replace: "[redacted]"},
+		}},
+	}
+	output := model.RunOutput{
+		Metadata: model.RunMetadata{CommandID: "unit", Parser: "generic", ExitCode: 1, AttemptID: attemptID},
+		Status:   model.RunStatusFailed,
+		Evidence: capturedTestEvidence(t, raw),
+	}
+	result, err := materializeArtifactsWithExtractor(model.RunRequest{RepoRoot: repo}, cfg, paths, rawSHA, relRaw,
+		output, nil, materializationExecutedCommand,
+		func(_ rawevidence.Snapshot, run model.RunOutput, _ []model.Rule) (model.RunOutput, error) {
+			run.Failures = failures
+			run.ExtractorStatus = model.ExtractorStatusPrecise
+			return run, nil
+		}, fileImportIO().openOwned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	summaryBytes, err := os.ReadFile(paths.SummaryJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	markdown, err := os.ReadFile(paths.SummaryMD)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(summaryBytes) > safety.MaxSummaryBytes || len(markdown) > safety.MaxSummaryBytes {
+		t.Fatalf("summary sizes exceed budget: JSON=%d Markdown=%d", len(summaryBytes), len(markdown))
+	}
+	var summary model.Summary
+	if err := json.Unmarshal(summaryBytes, &summary); err != nil {
+		t.Fatal(err)
+	}
+	if summary.FailureCount != 1 || len(summary.Failures) != 1 || summary.Failures[0].ID != "F001" ||
+		!summary.FailuresTruncated || summary.ExtractorStatus != model.ExtractorStatusDegraded {
+		t.Fatalf("expected the truncated F001 prefix, got %d failures, truncated=%v, extractor=%s",
+			len(summary.Failures), summary.FailuresTruncated, summary.ExtractorStatus)
+	}
+	entries, err := os.ReadDir(paths.ExcerptsDir)
+	if err != nil || len(entries) != 1 || entries[0].Name() != "F001.log" {
+		t.Fatalf("expected only F001.log, got %v, %v", entries, err)
+	}
+	excerpt, err := os.ReadFile(filepath.Join(paths.ExcerptsDir, "F001.log"))
+	const prefix = "token=[redacted]\n"
+	wantExcerpt := prefix + strings.Repeat("x", safety.MaxExcerptBytes-len(prefix))
+	if err != nil || string(excerpt) != wantExcerpt {
+		t.Fatalf("expected exact bounded redacted excerpt, got %d bytes, %v", len(excerpt), err)
+	}
+	if digest := artifacts.SHA256(excerpt); summary.Failures[0].ExcerptSHA256 != digest || result.excerpts["F001"].SHA256 != digest {
+		t.Fatalf("excerpt digest mismatch: summary=%q, manifest=%q, want %q",
+			summary.Failures[0].ExcerptSHA256, result.excerpts["F001"].SHA256, digest)
+	}
+	var status model.Status
+	readJSONArtifact(t, paths.StatusJSON, &status)
+	if status.SummarySHA256 != artifacts.SHA256(summaryBytes) {
+		t.Fatalf("status summary digest does not match published bytes: %q", status.SummarySHA256)
+	}
+}
+
 func TestLargePassingRunAnalyzesCompleteLog(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
