@@ -67,6 +67,7 @@ boundaries. Load these references only for their stated conditions:
 | Installation diagnostics, initialization, fixed-path replacement, cancellation, cleanup, or unsupported session/service/reset requests | [Lifecycle](../skills/use-gaori/references/lifecycle.md) |
 | Parser choice, configuration/rule changes, or unsupported policy/workflow authoring | [Authoring](../skills/use-gaori/references/authoring.md) |
 | Disconnect, unknown mutation outcome, stale evidence, or operational failure | [Recovery](../skills/use-gaori/references/recovery.md) |
+| Decode a CLI config check, parser read, run inventory, run observation, or excerpt | [Read JSON](../skills/use-gaori/references/read-json.md) |
 
 Fallbacks retain the existing order: revision-based `wait_run` when terminal
 awaiting cannot work, CLI before a new run when MCP binding cannot be proved or

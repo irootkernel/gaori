@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -448,6 +449,16 @@ func assertMCPToolError(t *testing.T, ctx context.Context, session *mcp.ClientSe
 func TestMCPDocumentationAndSkillContract(t *testing.T) {
 	t.Parallel()
 	root := projectRoot(t)
+	wantFormats := map[string]skillReadFormat{
+		"config check": {envelope: "gaori.config-check/v1"}, "runs list": {envelope: "gaori.runs-list/v1"},
+		"runs show":               {envelope: "gaori.runs-show/v1", flat: "Envelope only"},
+		"excerpt (run-addressed)": {envelope: "gaori.excerpt/v1", flat: "Envelope only"}, "excerpt --summary": {envelope: "gaori.excerpt/v1"},
+		"parsers list": {envelope: "gaori.parsers-list/v1"}, "parsers detect": {envelope: "gaori.parsers-detect/v1"},
+		"parsers catalog": {envelope: "gaori.parsers-catalog/v1"},
+	}
+	if got := readSkillFormats(t, root, executionReadSkill); !maps.Equal(got, wantFormats) {
+		t.Errorf("use-gaori CLI read formats: %v", got)
+	}
 	paths := []string{
 		"README.md", "docs/user-interface.md", "docs/architecture/README.md", "docs/integration-guide.md",
 		"skills/use-gaori/SKILL.md", "skills/use-gaori/references/lifecycle.md", "skills/use-gaori/references/recovery.md",
@@ -499,7 +510,7 @@ func TestMCPDocumentationAndSkillContract(t *testing.T) {
 	skillSources := map[string][]string{
 		"skills/use-gaori/SKILL.md": {
 			"start_configured_run", "start_ad_hoc_run", "get_run", "wait_run", "cancel_run", "get_excerpt", "list_runs",
-			"config check", "summary_markdown", "summary_json", "extractor_status", "Legacy `summary` and `extractor`",
+			"config check", "summary_markdown", "summary_json", "extractor_status", "Legacy `summary` and `extractor`", "references/read-json.md",
 		},
 		"skills/use-gaori/references/fallbacks.md": {"--version", "--timeout-sec"},
 	}
@@ -537,6 +548,13 @@ func TestMCPDocumentationAndSkillContract(t *testing.T) {
 func TestUseGaoriStatusSkillContract(t *testing.T) {
 	t.Parallel()
 	root := projectRoot(t)
+	wantFormats := map[string]skillReadFormat{
+		"runs stats":    {envelope: "gaori.runs-stats/v1", flat: "gaori-command-stats.v1"},
+		"runs estimate": {envelope: "gaori.runs-estimate/v1", flat: "gaori-command-estimate.v1"},
+	}
+	if got := readSkillFormats(t, root, statusReadSkill); !maps.Equal(got, wantFormats) {
+		t.Errorf("use-gaori-status CLI read formats: %v", got)
+	}
 	skillRoot := filepath.Join(root, "skills", "use-gaori-status")
 	entries, err := os.ReadDir(skillRoot)
 	if err != nil {
@@ -556,7 +574,7 @@ func TestUseGaoriStatusSkillContract(t *testing.T) {
 		"two independently revision-scoped", "side by side", "calculate a delta", "configured_runs_only",
 		"no_matching_samples", "insufficient_samples", "beyond_observed_max", "use-gaori",
 		"Never start, await, poll, retry, cancel, clean, or summarize a run", "raw logs",
-		"review acceptance", "release", "runtime activation",
+		"review acceptance", "release", "runtime activation", "gaori-run-estimate.v1",
 	} {
 		if !strings.Contains(text, required) {
 			t.Errorf("use-gaori-status is missing contract %q", required)

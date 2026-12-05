@@ -58,6 +58,21 @@ caller-supplied elapsed time for a known configured command. Do not invent
 elapsed time, discover a process, use a CLI run as a live identity, or attempt
 to recover an invocation after disconnect.
 
+## Decode CLI JSON
+
+On AGY, Claude Code, Codex, and ZCode, use the selected CLI binary's `version --json` handshake. The admitted `(command, schema)` pairs are the intersection of its `read_schemas` and this command table. A binary without `read_schemas` admits no envelopes.
+
+| Command | Envelope schema | Flat schema |
+| --- | --- | --- |
+| `runs stats` | `gaori.runs-stats/v1` | `gaori-command-stats.v1` |
+| `runs estimate` | `gaori.runs-estimate/v1` | `gaori-command-estimate.v1` |
+
+On exit `0`, select the envelope decoder only for the exact admitted top-level `schema` value for the invoked command. Read `data` and preserve its legacy schema. A `schema` key alone does not select the decoder. Decode the corresponding exact flat identifier at the top level with the flat decoder. Fail closed on undeclared, wrong-command, unknown-major, or malformed envelopes.
+
+On nonzero exit for an admitted read, recognize structured stdout errors only at the exact `gaori.error/v1` value. Preserve `error.code`, `error.retryable`, and the actual exit code. Flat failures can have only a stderr diagnostic.
+
+All MCP tool outputs are outside I4. Keep the flat `get_command_stats` result and `gaori-run-estimate.v1` from `estimate_run`. `run --json`, `summarize --json`, `rules` and `clean` also retain their native shapes.
+
 ## Explain the returned fields
 
 Report the scope: validated retained completed standalone evidence. It does

@@ -19,7 +19,7 @@ func helpRequest(args []string) ([]string, bool) {
 		boundary = len(args)
 	}
 	for i := 0; i < boundary; i++ {
-		if commandOptionNeedsValue(args[i]) && i+1 < boundary {
+		if commandOptionNeedsValue(args[i], args[:i]) && i+1 < boundary {
 			i++
 			continue
 		}
@@ -118,18 +118,21 @@ Remove explicitly selected completed standalone evidence. Use --dry-run first.
 	"runs": `Usage: gaori runs <command>
 
 Commands:
-  list      List completed standalone run evidence
+  list      List run evidence and optional marker liveness
   show      Inspect a run by native ID
   stats     Derive statistics for one configured command
   estimate  Estimate position from caller-observed elapsed time
 
 Use "gaori help runs <command>" for command details.
 `,
-	"runs list": `Usage: gaori runs list [--tag <tag> ...] [--status <status>] [--limit <count>]
+	"runs list": `Usage: gaori runs list` + runsListOptionsUsage + `
 
-Report completed evidence under .gaori/runs/standalone/, newest first, without
-reading raw logs or creating artifacts. --status accepts passed, failed,
-timed_out, killed, or internal_error.
+Report completed standalone evidence by default, newest first. Select scoped
+or all evidence with --scope. --run-id requires explicit scoped or all scope
+and restricts the scoped portion. --include-running adds cockpit marker
+observations. --status matches terminal rows: passed, failed, timed_out,
+killed, or internal_error. --limit 0 is unlimited. Reads no raw logs and
+creates no artifacts.
 `,
 	"runs show": `Usage: gaori runs show [--attempt-id <uuid>] <native-id>
 

@@ -124,6 +124,11 @@ func TestObservationPublishWindow(t *testing.T) {
 	if _, err := artifacts.WriteSummaryJSON(paths, summary); err != nil {
 		t.Fatal(err)
 	}
+	list := runObservationIntegration(t, repo, 0, "runs", "list", "--scope", "scoped", "--include-running", "--run-id", "slot")
+	if !bytes.Contains(list, []byte(`"status":null`)) || !bytes.Contains(list, []byte(`"liveness":"running"`)) ||
+		!bytes.Contains(list, []byte(`"attempt_id":"`+nextObservationAttempt+`"`)) {
+		t.Fatalf("list did not classify the publish window from the marker: %s", list)
+	}
 	for _, args := range [][]string{{"runs", "show", integrationObservationID}, {"excerpt", integrationObservationID, "F001"}} {
 		checkObservationIntegrationError(t, repo, "publish_in_progress", true, args...)
 	}

@@ -22,6 +22,7 @@ func (e ObservationError) Error() string { return string(e) }
 
 const (
 	ObservationInvalidArguments  ObservationError = "invalid_arguments"
+	ObservationCursorInvalid     ObservationError = "cursor_invalid"
 	ObservationRunNotFound       ObservationError = "run_not_found"
 	ObservationIntegrityError    ObservationError = "artifact_integrity_error"
 	ObservationPublishInProgress ObservationError = "publish_in_progress"
@@ -112,7 +113,7 @@ func observeSlot(run ObservedRun, commandID string, locker advisoryLocker) (Obse
 	if marker == nil && status == nil {
 		return ObservedRun{}, ObservationRunNotFound
 	}
-	terminal := status != nil && (marker == nil || status.AttemptID != "" && status.AttemptID == marker.AttemptID)
+	terminal := observationIsTerminal(status, marker)
 	// An unlocked or unsupported marker supersedes evidence from an older attempt.
 	// A contended marker needs the extra hash check for ordered publication.
 	if terminal || status != nil && lock == advisoryLockContended {
@@ -130,15 +131,25 @@ func observeSlot(run ObservedRun, commandID string, locker advisoryLocker) (Obse
 		}
 	}
 	run.Marker = marker
+	run.Liveness = observationLiveness(lock)
+	return run, nil
+}
+
+func observationIsTerminal(status *model.Status, marker *model.RunningMarker) bool {
+	return status != nil && (marker == nil || status.AttemptID != "" && status.AttemptID == marker.AttemptID)
+}
+
+func observationLiveness(lock advisoryLockOutcome) string {
 	switch lock {
 	case advisoryLockContended:
-		run.Liveness = "running"
+		return "running"
 	case advisoryLockAcquired:
-		run.Liveness = "abandoned"
+		return "abandoned"
 	case advisoryLockUnsupported:
-		run.Liveness = "unknown"
+		return "unknown"
+	default:
+		return ""
 	}
-	return run, nil
 }
 
 func standaloneObservationCommand(root *os.Root) (string, error) {

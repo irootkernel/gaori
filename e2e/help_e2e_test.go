@@ -21,6 +21,7 @@ func TestBinaryHelpHierarchy(t *testing.T) {
 		{args: []string{"rules", "propose", "--help"}, want: "--span <start:end>"},
 		{args: []string{"rules", "search", "tag", "--help"}, want: "gaori rules search"},
 		{args: []string{"runs", "show", "--help"}, want: "gaori.runs-show/v1"},
+		{args: []string{"runs", "list", "--help"}, want: "--scope standalone|scoped|all"},
 		{args: []string{"help", "excerpt"}, want: "--summary <summary.json> <failure-id>"},
 		{args: []string{"excerpt", "--help"}, want: "gaori.excerpt/v1"},
 	} {

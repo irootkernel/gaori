@@ -46,6 +46,8 @@ The final `<command-id>.status.json` appears only after execution and extraction
 
 Read [retention](retention.md#completed-run-inventory) for `runs list`, MCP `list_runs`, selectors, and fail-closed inventory handling before planning cleanup.
 
+The CLI's `--include-running` listing and `runs show` are cockpit observations. Continue to use MCP `await_run` or the existing CLI process handle for completion.
+
 ## Cleanup, reset, and repair
 
 Gaori has no reset or general repair command. Cleanup deletes only eligible completed standalone evidence and is destructive. Always preview the exact selector first:

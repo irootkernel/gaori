@@ -34,6 +34,8 @@ type globalOptions struct {
 	JSON          bool
 	ShowVersion   bool
 	readForbidden bool
+	runIDSet      bool
+	listForbidden bool
 }
 
 type runResult struct {
@@ -171,7 +173,7 @@ func parseGlobalOptions(args []string) (globalOptions, []string, error) {
 				continue
 			}
 			remaining = append(remaining, arg)
-			if commandOptionNeedsValue(arg) && i+1 < boundary {
+			if commandOptionNeedsValue(arg, remaining) && i+1 < boundary {
 				i++
 				remaining = append(remaining, args[i])
 			}
@@ -208,12 +210,15 @@ func parseGlobalOptions(args []string) (globalOptions, []string, error) {
 			switch name {
 			case "config":
 				opts.ConfigPath = value
+				opts.listForbidden = true
 			case "repo":
 				opts.RepoRoot = value
 			case "output-dir":
 				opts.OutputDir = value
+				opts.listForbidden = true
 			case "run-id":
 				opts.RunID = value
+				opts.runIDSet = true
 			}
 		}
 	}
@@ -244,7 +249,7 @@ func removedGlobalOptionName(arg string) (string, bool) {
 	}
 }
 
-func commandOptionNeedsValue(arg string) bool {
+func commandOptionNeedsValue(arg string, remaining []string) bool {
 	if !strings.HasPrefix(arg, "-") || arg == "-" {
 		return false
 	}
@@ -255,6 +260,8 @@ func commandOptionNeedsValue(arg string) bool {
 	switch trimmed {
 	case "tag", "parser", "summary", "failure", "older-than", "file", "reason", "rule", "log", "expect-span", "raw-log", "span", "timeout-sec", "sample", "attempt-id":
 		return true
+	case "scope", "status", "limit":
+		return len(remaining) >= 2 && remaining[0] == "runs" && remaining[1] == "list"
 	default:
 		return false
 	}

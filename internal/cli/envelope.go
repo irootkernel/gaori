@@ -71,15 +71,13 @@ func writeObservationEnvelope(w io.Writer, info BuildInfo, schema string, data a
 		ToolVersion: info.displayVersion(),
 		Data:        dataBytes,
 	}
-	revisionBytes := dataBytes
 	if page != nil {
 		envelope.Page, err = json.Marshal(page)
 		if err != nil {
 			return err
 		}
-		revisionBytes = append(append(dataBytes, '\n'), envelope.Page...)
 	}
-	envelope.Source.Revision = artifacts.SHA256(revisionBytes)
+	envelope.Source.Revision = artifacts.ObservationRevision(envelope.Data, envelope.Page)
 	return json.NewEncoder(w).Encode(envelope)
 }
 

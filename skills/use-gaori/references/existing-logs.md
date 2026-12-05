@@ -24,7 +24,7 @@ When `extractor_status` is `no_match` or `degraded` and the selected parser may 
 gaori --json --repo <target-root> parsers detect <raw-log>
 ```
 
-Detection reads only that log, loads no config, creates nothing, and shows no log content. Several labels may match. Its order is not a recommendation, and Gaori never chooses the label. Read [authoring](authoring.md#built-in-configuration) for the available labels and support tiers before selecting one; `gaori --json parsers list` and `gaori --json parsers catalog` describe the installed binary.
+Detection reads only that log, loads no config, creates nothing, and shows no log content. Several labels may match. Its order is not a recommendation, and Gaori never chooses the label. Read [authoring](authoring.md#built-in-configuration) for the available labels and support tiers before selecting one; `gaori --json parsers list` and `gaori --json parsers catalog` describe the installed binary. Use [read JSON](read-json.md) to decode these CLI responses.
 
 `parsers detect` evaluates the complete log, including each label's own heuristic verdict. It does not perform `summarize`'s status inference, so zero detected candidates or no recognizing label do not rule out a failure signal that no parser pattern covers.
 

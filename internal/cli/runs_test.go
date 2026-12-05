@@ -171,6 +171,30 @@ func TestRunsListReportsCompletedEvidenceWithSelectors(t *testing.T) {
 	}
 }
 
+func TestRunsListStage1Compatibility(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	writeRunsListStatus(t, repo, "20260801T000000", "unit", []string{"go", "unit"}, model.RunStatusPassed, 0)
+	writeRunsListStatus(t, repo, "20260802T000000", "web", []string{"web"}, model.RunStatusFailed, 7)
+	const legacy = `{"runs":[` +
+		`{"run_dir":".gaori/runs/standalone/20260802T000000","command_id":"web","tags":["web"],"status":"failed","exit_code":7,"extractor_status":"precise","failure_count":1,"updated_at":"0001-01-01T00:00:00Z","summary_markdown":".gaori/runs/standalone/20260802T000000/web.summary.md","summary_json":".gaori/runs/standalone/20260802T000000/web.summary.json","status_json":".gaori/runs/standalone/20260802T000000/web.status.json"},` +
+		`{"run_dir":".gaori/runs/standalone/20260801T000000","command_id":"unit","tags":["go","unit"],"status":"passed","exit_code":0,"extractor_status":"precise","failure_count":1,"updated_at":"0001-01-01T00:00:00Z","summary_markdown":".gaori/runs/standalone/20260801T000000/unit.summary.md","summary_json":".gaori/runs/standalone/20260801T000000/unit.summary.json","status_json":".gaori/runs/standalone/20260801T000000/unit.status.json"}],"skipped_runs":0}` + "\n"
+	for _, args := range [][]string{
+		{"--repo", repo, "--json", "runs", "list"},
+		{"runs", "list", "--limit", "0", "--repo", repo, "--json"},
+	} {
+		if exit, stdout, stderr := runMain(t, args...); exit != 0 || stderr != "" || stdout != legacy {
+			t.Errorf("%v exit=%d stderr=%q\ngot  %q\nwant %q", args, exit, stderr, stdout, legacy)
+		}
+	}
+	if exit, stdout, stderr := runMain(t, "runs", "list", "--version"); exit != 0 || stderr != "" || stdout != "gaori v0.1.20\n" {
+		t.Fatalf("version shortcut: %d stdout=%q stderr=%q", exit, stdout, stderr)
+	}
+	if exit, stdout, stderr := runMain(t, "runs", "list", "--scope", "--version"); exit != 2 || stdout != "" || !strings.Contains(stderr, "unsupported scope") {
+		t.Fatalf("local option value was consumed as a global flag: %d stdout=%q stderr=%q", exit, stdout, stderr)
+	}
+}
+
 func TestRunsListIsReadOnlyAndHumanReadable(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()

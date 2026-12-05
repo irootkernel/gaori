@@ -6,6 +6,8 @@ This file records concise shipped outcomes and the planned next stable release. 
 
 ### Added
 
+- Add opt-in CLI run scopes and marker liveness to `runs list`, preserving default flat JSON and `--limit 0` behavior.
+- Teach the source-distributed `use-gaori` and `use-gaori-status` skills to decode legacy flat CLI reads and admitted I4 envelopes by exact schema on AGY, Claude Code, Codex, and ZCode.
 - Add `runs show` for terminal evidence and marker liveness, and run-addressed `excerpt` for digest-verified failure excerpts. Both reads support attempt binding and leave raw logs unopened. `excerpt --summary` retains its flat output.
 - Advertise `excerpt` and `runs show` in `read_schemas` alongside the 14 observation error codes in both CLI JSON version forms.
 - Version terminal status artifacts and publish SHA-256 digests for retained excerpts while preserving watcher hash inputs.

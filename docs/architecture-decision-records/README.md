@@ -863,7 +863,7 @@ Status: Accepted
 Date: 2026-12-06
 Delivery: [OBSRV](../roadmap/README.md#obsrv-cli-observation-profile)
 Requirements: [RQOBS](../specs/README.md#rqobs-cli-observation-profile)
-Implementation: Master accepted the design on 2026-12-06 during `OBSRV-001` planning. `OBSRV-002` delivered versioned terminal `status.json` metadata and per-failure `excerpt_sha256` (`RQOBS-001`, `RQOBS-002`) in source. `OBSRV-003` supplied the envelope infrastructure and static error table. `OBSRV-004` implements `runs show`, run-addressed `excerpt`, and the two schema declarations in source (`RQOBS-005`, `RQOBS-006`). Scoped listing and cutover work remain in `OBSRV-005` through `OBSRV-007`.
+Implementation: Master accepted the design on 2026-12-06 during `OBSRV-001` planning. `OBSRV-002` delivered versioned terminal `status.json` metadata and per-failure `excerpt_sha256` (`RQOBS-001`, `RQOBS-002`) in source. `OBSRV-003` supplied the envelope infrastructure and static error table. `OBSRV-004` implements `runs show`, run-addressed `excerpt`, and the two schema declarations in source (`RQOBS-005`, `RQOBS-006`). `OBSRV-005` delivers the scoped listing engine, Stage 1 flat opt-ins, and four-host dual-read source skills. Public list paging and the single I4 cutover remain in `OBSRV-006`, with traceability and MCP parity closeout in `OBSRV-007`.
 
 ### Context
 

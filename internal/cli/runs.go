@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -16,7 +17,8 @@ import (
 )
 
 const runsUsage = "usage: gaori runs <list|show|stats|estimate>"
-const runsListUsage = "usage: gaori runs list [--tag <tag> ...] [--status <status>] [--limit <count>]"
+const runsListOptionsUsage = " [--scope standalone|scoped|all] [--run-id <id>] [--include-running] [--tag <tag> ...] [--status <status>] [--limit <count>]"
+const runsListUsage = "usage: gaori runs list" + runsListOptionsUsage
 const runsStatsUsage = "usage: gaori runs stats <command-id> [--git-revision <full-object-id>] [--include-dirty] [--limit <1..50>]"
 const runsEstimateUsage = "usage: gaori runs estimate <command-id> --elapsed-ms <1..86400000> [--git-revision <full-object-id>] [--include-dirty] [--limit <1..50>]"
 
@@ -46,16 +48,19 @@ func runsCommand(opts globalOptions, args []string, stdout, stderr io.Writer, in
 }
 
 func runsListCommand(opts globalOptions, args []string, stdout, stderr io.Writer) int {
-	if opts.OutputDir != "" || opts.RunID != "" || opts.ConfigPath != "" {
-		writeLine(stderr, "runs list supports only the --repo and --json global options")
+	if opts.listForbidden || opts.OutputDir != "" || opts.ConfigPath != "" {
+		writeLine(stderr, "runs list does not support --config or --output-dir")
 		return int(model.ExitCodeConfigError)
 	}
 
 	fs := flag.NewFlagSet("runs list", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var tags stringList
-	var status string
+	var scope, status string
+	var includeRunning bool
 	var limit int
+	fs.StringVar(&scope, "scope", "standalone", "standalone, scoped, or all")
+	fs.BoolVar(&includeRunning, "include-running", false, "include non-terminal observation markers")
 	fs.Var(&tags, "tag", "tag (repeatable)")
 	fs.StringVar(&status, "status", "", "status")
 	fs.IntVar(&limit, "limit", 0, "maximum runs to report")
@@ -66,6 +71,24 @@ func runsListCommand(opts globalOptions, args []string, stdout, stderr io.Writer
 	if len(fs.Args()) != 0 {
 		writeLine(stderr, runsListUsage)
 		return int(model.ExitCodeConfigError)
+	}
+	query := artifacts.ListSelectors{Tags: tags, Status: model.RunStatus(status), IncludeRunning: includeRunning}
+	if opts.runIDSet || opts.RunID != "" {
+		query.RunID = &opts.RunID
+	}
+	optIn := query.RunID != nil
+	fs.Visit(func(value *flag.Flag) {
+		switch value.Name {
+		case "scope":
+			selected := artifacts.ListScope(scope)
+			query.Scope = &selected
+			optIn = true
+		case "include-running":
+			optIn = true
+		}
+	})
+	if optIn {
+		return observedRunsList(opts, query, limit, stdout, stderr)
 	}
 
 	selectors, err := parseRunsListSelectors(tags, status, limit)
@@ -82,13 +105,7 @@ func runsListCommand(opts globalOptions, args []string, stdout, stderr io.Writer
 	result := runsListResult{Runs: selectors.apply(listed.Runs), SkippedRuns: listed.SkippedRuns}
 
 	if opts.JSON {
-		data, err := json.Marshal(result)
-		if err != nil {
-			writeLine(stderr, err)
-			return int(model.ExitCodeArtifactError)
-		}
-		writeLine(stdout, string(data))
-		return 0
+		return writeRunsJSON(result, stdout, stderr)
 	}
 	if len(result.Runs) == 0 {
 		writeLine(stdout, "No completed standalone runs matched")
@@ -99,6 +116,77 @@ func runsListCommand(opts globalOptions, args []string, stdout, stderr io.Writer
 		writef(stdout, "  summary: %s\n", run.SummaryMarkdown)
 	}
 	writef(stdout, "Runs: %d (skipped=%d)\n", len(result.Runs), result.SkippedRuns)
+	return 0
+}
+
+type observedRunsListRow struct {
+	RunDir          string                 `json:"run_dir"`
+	CommandID       string                 `json:"command_id"`
+	Tags            []string               `json:"tags"`
+	Status          *model.RunStatus       `json:"status"`
+	ExitCode        *int                   `json:"exit_code"`
+	ExtractorStatus *model.ExtractorStatus `json:"extractor_status"`
+	FailureCount    *int                   `json:"failure_count"`
+	UpdatedAt       *time.Time             `json:"updated_at"`
+	SummaryMarkdown *string                `json:"summary_markdown"`
+	SummaryJSON     *string                `json:"summary_json"`
+	StatusJSON      *string                `json:"status_json"`
+	Scope           artifacts.ListScope    `json:"scope"`
+	RunID           *string                `json:"run_id"`
+	NativeID        string                 `json:"native_id"`
+	Liveness        *string                `json:"liveness"`
+	AttemptID       string                 `json:"attempt_id,omitempty"`
+	StartedAt       *time.Time             `json:"started_at,omitempty"`
+}
+
+func observedRunsList(opts globalOptions, selectors artifacts.ListSelectors, limit int, stdout, stderr io.Writer) int {
+	if limit < 0 {
+		writeLine(stderr, "--limit must not be negative")
+		return int(model.ExitCodeConfigError)
+	}
+	listed, err := artifacts.ListRuns(opts.RepoRoot, selectors)
+	if err != nil {
+		writeLine(stderr, err)
+		if errors.Is(err, artifacts.ObservationInvalidArguments) {
+			return int(model.ExitCodeConfigError)
+		}
+		return int(model.ExitCodeArtifactError)
+	}
+	if limit > 0 && limit < len(listed.Runs) {
+		listed.Runs = listed.Runs[:limit]
+	}
+	if opts.JSON {
+		result := struct {
+			Runs        []observedRunsListRow `json:"runs"`
+			SkippedRuns int                   `json:"skipped_runs"`
+		}{Runs: make([]observedRunsListRow, 0, len(listed.Runs)), SkippedRuns: listed.SkippedRuns}
+		for _, run := range listed.Runs {
+			row := observedRunsListRow{RunDir: run.RunDir, CommandID: run.CommandID, Tags: run.Tags,
+				Scope: run.Scope, RunID: run.RunID, NativeID: run.NativeID, AttemptID: run.AttemptID, StartedAt: run.StartedAt}
+			if terminal := run.Terminal; terminal != nil {
+				row.Status, row.ExitCode, row.ExtractorStatus = &terminal.Status, &terminal.ExitCode, &terminal.ExtractorStatus
+				row.FailureCount, row.UpdatedAt = &terminal.FailureCount, &terminal.UpdatedAt
+				row.SummaryMarkdown, row.SummaryJSON, row.StatusJSON = &terminal.SummaryMarkdown, &terminal.SummaryJSON, &terminal.StatusJSON
+			} else {
+				row.Liveness = &run.Liveness
+			}
+			result.Runs = append(result.Runs, row)
+		}
+		return writeRunsJSON(result, stdout, stderr)
+	}
+	if len(listed.Runs) == 0 {
+		writeLine(stdout, "No runs matched")
+	}
+	for _, run := range listed.Runs {
+		writef(stdout, "%s\t%s\t%s\ttags=%s", run.Scope, run.NativeID, run.CommandID, strings.Join(run.Tags, ","))
+		if terminal := run.Terminal; terminal != nil {
+			writef(stdout, "\tstatus=%s\texit=%d\textractor=%s\tfailures=%d\n  summary: %s\n",
+				terminal.Status, terminal.ExitCode, terminal.ExtractorStatus, terminal.FailureCount, terminal.SummaryMarkdown)
+		} else {
+			writef(stdout, "\tliveness=%s\tstarted_at=%s\n", run.Liveness, run.StartedAt.Format(time.RFC3339Nano))
+		}
+	}
+	writef(stdout, "Runs: %d (skipped=%d)\n", len(listed.Runs), listed.SkippedRuns)
 	return 0
 }
 
@@ -172,7 +260,7 @@ func runsStatsCommand(opts globalOptions, args []string, stdout, stderr io.Write
 		return model.ExitCodeFor(err)
 	}
 	if opts.JSON {
-		return writeRunsInsightJSON(stats, stdout, stderr)
+		return writeRunsJSON(stats, stdout, stderr)
 	}
 	writeCommandStats(stdout, stats)
 	return 0
@@ -186,13 +274,13 @@ func runsEstimateCommand(opts globalOptions, args []string, stdout, stderr io.Wr
 	}
 	estimate := insights.EstimateCommand(stats, parsed.elapsedMS)
 	if opts.JSON {
-		return writeRunsInsightJSON(estimate, stdout, stderr)
+		return writeRunsJSON(estimate, stdout, stderr)
 	}
 	writeCommandEstimate(stdout, estimate)
 	return 0
 }
 
-func writeRunsInsightJSON(value any, stdout, stderr io.Writer) int {
+func writeRunsJSON(value any, stdout, stderr io.Writer) int {
 	data, err := json.Marshal(value)
 	if err != nil {
 		writeLine(stderr, err)
