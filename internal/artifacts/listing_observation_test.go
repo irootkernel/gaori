@@ -148,6 +148,23 @@ func TestListRunsScopesAndLiveness(t *testing.T) {
 			}
 		}
 	})
+	t.Run("status schema", func(t *testing.T) {
+		repo, _, paths := observationFixture(t, true)
+		scope := ListScopeScoped
+		status, summary := observationPair(repo, paths)
+		for _, schema := range []string{"", model.StatusSchemaV1, "gaori-status.v2"} {
+			status.Schema = schema
+			writeObservationPair(t, paths, status, summary)
+			got, err := ListRuns(repo, ListSelectors{Scope: &scope})
+			if schema == "gaori-status.v2" {
+				if !errors.Is(err, ObservationIntegrityError) || model.ExitCodeFor(err) != int(model.ExitCodeArtifactError) {
+					t.Fatalf("schema=%q: expected integrity error, got %v", schema, err)
+				}
+			} else if err != nil || len(got.Runs) != 1 {
+				t.Fatalf("schema=%q: got %+v, %v", schema, got, err)
+			}
+		}
+	})
 	t.Run("scoped symlink confinement", func(t *testing.T) {
 		repo, _, paths := observationFixture(t, true)
 		scope := ListScopeScoped

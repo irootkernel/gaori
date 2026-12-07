@@ -365,9 +365,10 @@ accept limits from 1 through 50. A revision query requires the full lowercase
 object ID and selects clean runs by default; add `--include-dirty` to include
 both clean and dirty runs recorded at that revision. The commands validate the
 status and summary evidence, never open raw logs, never execute the configured
-command, and create nothing. JSON uses `gaori-command-stats.v1` and
-`gaori-command-estimate.v1`; insufficient or absent history is reported as an
-availability state rather than an invented estimate.
+command, and create nothing. CLI JSON uses `gaori.runs-stats/v1` and
+`gaori.runs-estimate/v1`, carrying `gaori-command-stats.v1` and
+`gaori-command-estimate.v1` in `data`, respectively. Insufficient or absent
+history is reported as an availability state.
 
 Summarize an existing raw log without rerunning its command:
 

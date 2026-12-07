@@ -3,6 +3,7 @@ package safety
 import (
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/irootkernel/gaori/internal/model"
 )
@@ -50,6 +51,16 @@ func ValidateRegex(regex string) error {
 func BoundBytes(text string, limit int) string {
 	if limit <= 0 || len(text) <= limit {
 		return text
+	}
+	start := limit
+	for start > 0 && limit-start < utf8.UTFMax-1 && !utf8.RuneStart(text[start]) {
+		start--
+	}
+	if start < limit {
+		_, size := utf8.DecodeRuneInString(text[start:])
+		if start+size > limit {
+			return text[:start]
+		}
 	}
 	return text[:limit]
 }

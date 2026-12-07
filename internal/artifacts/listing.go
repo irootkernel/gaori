@@ -438,20 +438,14 @@ func readListingSlot(repoRoot string, root *os.Root, stem string, row *ObservedL
 		}
 	}
 	statusName := stem + ".status.json"
-	status, err := readObservationStatus(root, statusName)
+	status, err := readObservationStatusAfterMarker(root, statusName, markerName, markerInfo)
 	if err != nil {
 		return err
 	}
-	if marker != nil {
-		current, err := root.Lstat(markerName)
-		if errors.Is(err, fs.ErrNotExist) || err == nil && !os.SameFile(markerInfo, current) {
-			return errObservationChanged
-		}
-		if err != nil {
-			return err
-		}
-	}
 	if status != nil {
+		if status.Schema != "" && status.Schema != model.StatusSchemaV1 {
+			return fmt.Errorf("status artifact %q reports unsupported schema %q", statusName, status.Schema)
+		}
 		if err := validateListedStatus(repoRoot, filepath.Join(repoRoot, filepath.FromSlash(row.RunDir)), statusName, *status); err != nil {
 			return err
 		}

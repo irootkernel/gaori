@@ -10,6 +10,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/irootkernel/gaori/internal/model"
 	"github.com/irootkernel/gaori/internal/safety"
@@ -83,7 +84,7 @@ func observeRunWithLocker(repoRoot, nativeID string, locker advisoryLocker) (Obs
 		}
 		return ObservedRun{}, fmt.Errorf("%w: %w", ObservationIntegrityError, err)
 	}
-	return ObservedRun{}, fmt.Errorf("%w: %w", ObservationPublishInProgress, errObservationChanged)
+	return ObservedRun{}, fmt.Errorf("%w: %w", ObservationIntegrityError, errObservationChanged)
 }
 
 func observeSlot(run ObservedRun, commandID string, locker advisoryLocker) (ObservedRun, error) {
@@ -106,7 +107,7 @@ func observeSlot(run ObservedRun, commandID string, locker advisoryLocker) (Obse
 	if err != nil {
 		return ObservedRun{}, err
 	}
-	status, err := readObservationStatus(root, commandID+".status.json")
+	status, err := readObservationStatusAfterMarker(root, commandID+".status.json", markerName, markerInfo)
 	if err != nil {
 		return ObservedRun{}, err
 	}
@@ -244,6 +245,18 @@ func classifyObservationDigest(root *os.Root, markerName string, previous os.Fil
 	return errObservationSummaryDigest
 }
 
+func readObservationStatusAfterMarker(root *os.Root, statusName, markerName string, markerInfo os.FileInfo) (*model.Status, error) {
+	status, err := readObservationStatus(root, statusName)
+	if err != nil || markerInfo == nil {
+		return status, err
+	}
+	current, err := root.Lstat(markerName)
+	if errors.Is(err, fs.ErrNotExist) || err == nil && !os.SameFile(markerInfo, current) {
+		return nil, errObservationChanged
+	}
+	return status, err
+}
+
 func readObservationStatus(root *os.Root, name string) (*model.Status, error) {
 	data, err := readObservationFile(root, name, safety.MaxSummaryBytes)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -287,6 +300,9 @@ func verifyObservationSummary(root *os.Root, name, locator string, status model.
 
 func verifyObservationMetadata(status model.Status, summary model.Summary) error {
 	versioned := status.Schema == model.StatusSchemaV1
+	if versioned && status.RedactionConfigured == nil {
+		return errors.New("missing redaction configuration state in versioned run status")
+	}
 	if (versioned || status.GitRevision != "" || status.GitDirty != nil) &&
 		(status.GitRevision != summary.GitRevision || (status.GitRevision == "") != (status.GitDirty == nil) ||
 			(status.GitDirty == nil) != (summary.GitDirty == nil) ||
@@ -386,7 +402,12 @@ func openObservationFile(root *os.Root, name string) (*os.File, os.FileInfo, err
 	if !info.Mode().IsRegular() {
 		return nil, nil, fmt.Errorf("artifact %q is not a regular file", name)
 	}
-	file, err := root.Open(name)
+	return openCheckedObservationFile(root, name, info)
+}
+
+func openCheckedObservationFile(root *os.Root, name string, info os.FileInfo) (*os.File, os.FileInfo, error) {
+	// A FIFO substituted after Lstat must not block the open.
+	file, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, errObservationChanged
 	}

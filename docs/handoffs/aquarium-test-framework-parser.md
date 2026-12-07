@@ -75,7 +75,7 @@ The pre-cutover catalog returned exit code `0` and the flat shape below. In the 
 
 `gaori parsers catalog` without `--json` returns configuration exit code `2`, writes no stdout, creates no artifact, executes no command, and writes bounded usage guidance to stderr. Extra positional arguments and unsupported global options also return configuration exit code `2`. As with existing parser discovery commands, only the read-only `--repo` and `--json` global options may be accepted; the catalog never loads repository configuration.
 
-Existing `gaori [--json] parsers list` behavior and output remain unchanged and continue to represent availability only.
+In the cutover CLI source tree, `gaori --json parsers list` wraps its payload in `gaori.parsers-list/v1`. The payload reports parser availability only. See [JSON observation](../user-interface.md#json-observation).
 
 #### Catalog fields and ordering
 

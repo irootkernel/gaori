@@ -6,6 +6,32 @@ import (
 	"github.com/irootkernel/gaori/internal/model"
 )
 
+func TestBoundBytesPreservesUTF8RuneBoundaries(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, text string
+		limit      int
+		want       string
+	}{
+		{"ASCII", "abcd", 2, "ab"},
+		{"exact rune boundary", "aéz", 3, "aé"},
+		{"split two-byte rune", "aéz", 2, "a"},
+		{"split three-byte rune", "a한z", 3, "a"},
+		{"split four-byte rune", "a🦦z", 4, "a"},
+		{"split first rune", "한z", 1, ""},
+		{"split valid replacement rune", "a\ufffdz", 2, "a"},
+		{"invalid sequence at limit", "a\xe2\x82z", 3, "a\xe2\x82"},
+		{"long continuation run", "a\x80\x80\x80\x80z", 4, "a\x80\x80\x80"},
+		{"unbounded", "aéz", 0, "aéz"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := BoundBytes(tc.text, tc.limit); got != tc.want {
+				t.Fatalf("BoundBytes(%q, %d) = %q, want %q", tc.text, tc.limit, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestRedactorUsesConfiguredOrder(t *testing.T) {
 	t.Parallel()
 	patterns := []model.RedactionPattern{

@@ -132,7 +132,11 @@ func TestMaterializeArtifactsBudgetsExcerptDigests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first := "token=secret\nnoise: omit\n" + strings.Repeat("x", safety.MaxExcerptBytes)
+	const prefix = "token=[redacted]\n"
+	const leadingRune = "한"
+	// The byte budget lands two bytes into the final four-byte rune.
+	body := leadingRune + strings.Repeat("x", safety.MaxExcerptBytes-len(prefix)-len(leadingRune)-2)
+	first := "token=secret\nnoise: omit\n" + body + "🦦 tail"
 	raw := []byte(first + "\nsecond")
 	rawSHA, err := writeTestRawLog(paths, raw)
 	if err != nil {
@@ -201,8 +205,7 @@ func TestMaterializeArtifactsBudgetsExcerptDigests(t *testing.T) {
 		t.Fatalf("expected only F001.log, got %v, %v", entries, err)
 	}
 	excerpt, err := os.ReadFile(filepath.Join(paths.ExcerptsDir, "F001.log"))
-	const prefix = "token=[redacted]\n"
-	wantExcerpt := prefix + strings.Repeat("x", safety.MaxExcerptBytes-len(prefix))
+	wantExcerpt := prefix + body
 	if err != nil || string(excerpt) != wantExcerpt {
 		t.Fatalf("expected exact bounded redacted excerpt, got %d bytes, %v", len(excerpt), err)
 	}
@@ -214,6 +217,22 @@ func TestMaterializeArtifactsBudgetsExcerptDigests(t *testing.T) {
 	readJSONArtifact(t, paths.StatusJSON, &status)
 	if status.SummarySHA256 != artifacts.SHA256(summaryBytes) {
 		t.Fatalf("status summary digest does not match published bytes: %q", status.SummarySHA256)
+	}
+	var stdout, stderr bytes.Buffer
+	if exit := Main([]string{"--json", "--repo", repo, "excerpt", "scoped.fixed.unit", "F001"}, &stdout, &stderr); exit != 0 {
+		t.Fatalf("excerpt exit=%d stdout=%s stderr=%s", exit, &stdout, &stderr)
+	}
+	var envelope observationEnvelope
+	if err := json.Unmarshal(stdout.Bytes(), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	var observed excerptObservationData
+	if err := json.Unmarshal(envelope.Data, &observed); err != nil {
+		t.Fatal(err)
+	}
+	if observed.Content != wantExcerpt || observed.ExcerptSHA256 != summary.Failures[0].ExcerptSHA256 ||
+		observed.ExcerptSHA256 != artifacts.SHA256([]byte(observed.Content)) {
+		t.Fatalf("decoded excerpt bytes or digest differ: content bytes=%d, digest=%q", len(observed.Content), observed.ExcerptSHA256)
 	}
 }
 

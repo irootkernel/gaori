@@ -33,6 +33,7 @@ func observationFixture(t *testing.T, scoped bool) (string, string, model.Artifa
 
 func observationPair(repo string, paths model.ArtifactPaths) (model.Status, model.Summary) {
 	gitDirty := false
+	redacted := false
 	started := time.Date(2026, 12, 6, 1, 2, 3, 0, time.UTC)
 	summary := model.Summary{
 		CommandID: "unit", AttemptID: "old", Status: model.RunStatusFailed, Tags: []string{"unit"}, ExitCode: 1,
@@ -48,7 +49,7 @@ func observationPair(repo string, paths model.ArtifactPaths) (model.Status, mode
 		Tags: summary.Tags, ExitCode: summary.ExitCode, ExtractorStatus: summary.ExtractorStatus, SummaryPath: Rel(repo, paths.SummaryJSON),
 		RawLogPath: summary.RawLog, RawLogSHA256: summary.RawLogSHA256, FailureSignatures: FailureSignatureHashes(summary.Failures),
 		WarningSignatures: WarningSignatureHashes(summary.Warnings), GitRevision: summary.GitRevision, GitDirty: summary.GitDirty,
-		DurationMS: &duration, UpdatedAt: summary.EndedAt,
+		DurationMS: &duration, RedactionConfigured: &redacted, UpdatedAt: summary.EndedAt,
 	}
 	return status, summary
 }
@@ -200,6 +201,7 @@ func TestObservationMarkerRows(t *testing.T) {
 				status, summary := observationPair(repo, paths)
 				if tc.status == "legacy" {
 					status.Schema, status.AttemptID, summary.AttemptID = "", "", ""
+					status.RedactionConfigured = nil
 				}
 				writeObservationPair(t, paths, status, summary)
 				if tc.damagedSummary {
@@ -264,7 +266,7 @@ func TestObservationMarkerRows(t *testing.T) {
 			})
 			switch event {
 			case "replace twice":
-				if !errors.Is(err, ObservationPublishInProgress) || probes != 2 {
+				if !errors.Is(err, ObservationIntegrityError) || !errors.Is(err, errObservationChanged) || probes != 2 {
 					t.Fatalf("probes=%d error=%v", probes, err)
 				}
 			case "replace":
@@ -277,6 +279,36 @@ func TestObservationMarkerRows(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestObservationStatusRechecksMarkerInode(t *testing.T) {
+	t.Parallel()
+	repo, _, paths := observationFixture(t, true)
+	markerName := filepath.Base(paths.RunningMarker)
+	writeObservationMarker(t, paths.RunningMarker, "old")
+	root, err := os.OpenRoot(paths.BaseDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	marker, markerInfo, _, err := probeObservationMarker(root, markerName, func(*os.File, bool) (advisoryLockOutcome, error) {
+		return advisoryLockAcquired, nil
+	})
+	if err != nil || marker == nil || marker.AttemptID != "old" {
+		t.Fatalf("probe marker=%+v, err=%v", marker, err)
+	}
+
+	replacement := paths.RunningMarker + ".replacement"
+	writeObservationMarker(t, replacement, "new")
+	if err := os.Rename(replacement, paths.RunningMarker); err != nil {
+		t.Fatal(err)
+	}
+	status, summary := observationPair(repo, paths)
+	status.AttemptID, summary.AttemptID = "new", "new"
+	writeObservationPair(t, paths, status, summary)
+	if got, err := readObservationStatusAfterMarker(root, filepath.Base(paths.StatusJSON), markerName, markerInfo); !errors.Is(err, errObservationChanged) || got != nil {
+		t.Fatalf("status=%+v, err=%v, want a retry after replacement", got, err)
 	}
 }
 
@@ -343,6 +375,7 @@ func TestObservationArtifactIntegrity(t *testing.T) {
 		{"both attempts empty", func(s *model.Status, summary *model.Summary) { s.AttemptID, summary.AttemptID = "", "" }},
 		{"duration mismatch", func(_ *model.Status, s *model.Summary) { s.DurationMS++ }},
 		{"null duration with argv", func(s *model.Status, _ *model.Summary) { s.DurationMS = nil }},
+		{"v1 redaction absent", func(s *model.Status, _ *model.Summary) { s.RedactionConfigured = nil }},
 		{"v1 excerpt digest absent", func(_ *model.Status, s *model.Summary) { s.Failures[0].ExcerptSHA256 = "" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -355,6 +388,27 @@ func TestObservationArtifactIntegrity(t *testing.T) {
 			}
 		})
 	}
+	t.Run("v1 redaction null", func(t *testing.T) {
+		repo, id, paths := observationFixture(t, true)
+		status, summary := observationPair(repo, paths)
+		var err error
+		status.SummarySHA256, err = WriteSummaryJSON(paths, summary)
+		if err != nil {
+			t.Fatal(err)
+		}
+		status.StatusHash = ComputeStatusHash(status)
+		data, err := json.Marshal(struct {
+			model.Status
+			RedactionConfigured *bool `json:"redaction_configured"`
+		}{Status: status})
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeObservationBytes(t, paths.StatusJSON, data)
+		if _, err := ObserveRun(repo, id); !errors.Is(err, ObservationIntegrityError) {
+			t.Fatalf("error=%v", err)
+		}
+	})
 	for _, name := range []string{"status hash", "status JSON", "marker size", "summary size", "summary digest", "status directory"} {
 		t.Run(name, func(t *testing.T) {
 			repo, id, paths := observationFixture(t, true)

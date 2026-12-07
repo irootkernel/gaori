@@ -1099,7 +1099,19 @@ func excerptFromSummary(opts globalOptions, summaryPath string, operands []strin
 }
 
 func readSummaryExcerpt(summaryRoot *os.Root, name string) (data []byte, err error) {
-	excerptsRoot, err := summaryRoot.OpenRoot("excerpts")
+	summaryDir := summaryRoot.Name()
+	excerptsDir, err := filepath.EvalSymlinks(filepath.Join(summaryDir, "excerpts"))
+	if err != nil {
+		return nil, err
+	}
+	excerptsRel, err := filepath.Rel(summaryDir, excerptsDir)
+	if err != nil {
+		return nil, err
+	}
+	if !filepath.IsLocal(excerptsRel) {
+		return nil, errors.New("excerpts directory escapes the summary directory")
+	}
+	excerptsRoot, err := summaryRoot.OpenRoot(excerptsRel)
 	if err != nil {
 		return nil, err
 	}
@@ -1107,10 +1119,6 @@ func readSummaryExcerpt(summaryRoot *os.Root, name string) (data []byte, err err
 
 	// Normalize legacy absolute symlinks to a relative path. The open through
 	// excerptsRoot enforces containment even if a path changes during resolution.
-	excerptsDir, err := filepath.EvalSymlinks(excerptsRoot.Name())
-	if err != nil {
-		return nil, err
-	}
 	target, err := filepath.EvalSymlinks(filepath.Join(excerptsDir, filepath.FromSlash(name)))
 	if err != nil {
 		return nil, err

@@ -826,6 +826,30 @@ func TestExcerptSymlinkContainment(t *testing.T) {
 		}
 	})
 
+	t.Run("internal absolute excerpts directory allowed", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		target := filepath.Join(repo, "stored-excerpts")
+		if err := os.Mkdir(target, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(target, "F001.log"), []byte("inside\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(repo, "excerpts")); err != nil {
+			t.Fatal(err)
+		}
+		summaryPath := writeExcerptSummary(t, repo, "excerpts/F001.log")
+		raw := runObservationIntegration(t, repo, 0, "excerpt", "--summary", summaryPath, "F001")
+		var data map[string]string
+		if err := json.Unmarshal(observationIntegrationData(t, raw, excerptObservationSchema), &data); err != nil {
+			t.Fatal(err)
+		}
+		if data["content"] != "inside\n" || data["excerpt_path"] != "excerpts/F001.log" {
+			t.Fatalf("unexpected excerpt %+v", data)
+		}
+	})
+
 	t.Run("external excerpts directory rejected", func(t *testing.T) {
 		t.Parallel()
 		repo := t.TempDir()
@@ -842,6 +866,7 @@ func TestExcerptSymlinkContainment(t *testing.T) {
 		if exitCode != int(model.ExitCodeArtifactError) || stdout.Len() != 0 {
 			t.Fatalf("exit=%d stdout=%q stderr=%q", exitCode, stdout.String(), stderr.String())
 		}
+		checkObservationIntegrationError(t, repo, "artifact_integrity_error", false, "excerpt", "--summary", summaryPath, "F001")
 	})
 }
 
