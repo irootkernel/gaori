@@ -116,7 +116,7 @@ The D2 commands use the I4 envelope in source with the nine-entry handshake, typ
 
 ### `OBSRV-007`
 
-Complete requirement traceability, the MCP parity regression, documentation and skill readback, and the full development gate, then close the epic.
+Complete requirement traceability, MCP parity regression coverage, promotion of durable decisions to `ADR-0025`, and full development-gate verification. Epic Closeout follows whole-epic Internal Integration Validation and Master's overall acceptance.
 
 ## Review items for first Tasks
 

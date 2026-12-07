@@ -3,7 +3,7 @@
 - Roadmap epic: `CTXRF`
 - Owner: Gaori team
 - Sequence: `CTXRF-001 -> CTXRF-002`
-- Related epics: completed [`LIVEM`](../roadmap/README.md#livem-live-running-marker-and-attempt-bound-publication) ([`ADR-0024`](../architecture-decision-records/README.md#adr-0024-live-running-marker-and-attempt-bound-atomic-publication)) supplies the running marker and `attempt_id`; [`OBSRV`](TODO-OBSRV.md) supplies the artifact fields, run-addressed reads and listing that carry refs
+- Related epics: completed [`LIVEM`](../roadmap/README.md#livem-live-running-marker-and-attempt-bound-publication) ([`ADR-0024`](../architecture-decision-records/README.md#adr-0024-live-running-marker-and-attempt-bound-atomic-publication)) supplies the running marker and `attempt_id`; [`OBSRV`](../roadmap/README.md#obsrv-cli-observation-profile) supplies the artifact fields, run-addressed reads and listing that carry refs
 - Reserved identifiers: `ADR-0026` and the `GAORI-REQ-RQCTX-*` requirement family, both written by `CTXRF-001`
 
 This dossier is planning guidance. It does not change current binary behavior, and nothing in it is a current contract until `CTXRF-001` records the ADR and requirements.
@@ -38,7 +38,7 @@ Let a Gaori run record which session, task or other work unit it belongs to, as 
 - Gaori's own run ref is `aq:gaori:run:<UTC-stamp>[-NNN]` for a standalone run, for example `aq:gaori:run:20261129T014755-001`, and `aq:gaori:run:scoped.<run-id>.<command-id>` for a scoped run. Gaori identifiers match `^[A-Za-z0-9][A-Za-z0-9_-]*$`, so `.` is an unambiguous separator inside the interface set's `[A-Za-z0-9._-]` native-id charset.
 - A Gaori ref is unique within one worktree only. Gaori allocates standalone stamps and scoped slots under the invoking checkout's `.gaori/runs`, while the D12 project ref is shared by every linked worktree of a repository. An observer keys a run by the worktree it read the run from (the registered `--repo` target, or the optional `aq:git:worktree:<sha256>` ref) plus the run ref, and uses the project ref for grouping only. A bare run ref that could name runs in several linked worktrees stays unresolved.
 - A scoped ref names a rerunnable slot, not an attempt. `attempt_id` in the read output tells attempts apart.
-- The native identifier is also the operand of `runs show` and run-addressed `excerpt` ([OBSRV dossier](TODO-OBSRV.md#run-addressed-reads)).
+- The native identifier is also the operand of `runs show` and run-addressed `excerpt` ([ADR-0025](../architecture-decision-records/README.md#artifact-extensions-and-verified-run-reads)).
 - Ephemeral MCP invocation IDs are never refs.
 
 ### Inputs

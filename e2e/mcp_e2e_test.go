@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -271,19 +272,32 @@ func TestBinaryMCPLifecycleAndBoundedEvidence(t *testing.T) {
 	if strings.Contains(string(encoded), "token=secret") {
 		t.Fatalf("MCP snapshot exposed raw secret: %s", encoded)
 	}
-	excerpt := callMCPTool[struct {
-		ExcerptPath string `json:"excerpt_path"`
-		Content     string `json:"content"`
-	}](t, ctx, session, "get_excerpt", map[string]any{"invocation_id": failed.InvocationID, "failure_id": "F001"})
-	if !strings.Contains(excerpt.Content, "token=<redacted>") || strings.Contains(excerpt.Content, "token=secret") {
-		t.Fatalf("unexpected excerpt: %q", excerpt.Content)
+	excerpt := callMCPTool[map[string]string](t, ctx, session, "get_excerpt", map[string]any{"invocation_id": failed.InvocationID, "failure_id": "F001"})
+	content := excerpt["content"]
+	if len(excerpt) != 3 || excerpt["failure_id"] != "F001" || excerpt["excerpt_path"] == "" ||
+		!strings.Contains(content, "token=<redacted>") || strings.Contains(content, "token=secret") {
+		t.Fatalf("unexpected flat excerpt: %v", excerpt)
 	}
+	nativeID := filepath.Base(filepath.Dir(failed.Result.StatusJSON))
+	cliExcerpt, err := exec.CommandContext(ctx, bin, "--repo", repo, "--json", "excerpt", nativeID, "F001").Output()
+	if err != nil {
+		t.Fatalf("CLI excerpt for native ID %q: %v (stdout=%s)", nativeID, err, cliExcerpt)
+	}
+	var cliData struct {
+		Content string `json:"content"`
+	}
+	if err := json.Unmarshal(binaryObservationFields(t, cliExcerpt, "gaori.excerpt/v1")["data"], &cliData); err != nil || cliData.Content != content {
+		t.Fatalf("CLI excerpt differs from MCP: %s (%v)", cliExcerpt, err)
+	}
+	assertMCPToolErrorDoesNotContain(t, ctx, session, "get_excerpt", map[string]any{
+		"invocation_id": nativeID, "failure_id": "F001",
+	}, nativeID)
 	raw, err := os.ReadFile(filepath.Join(repo, failed.Result.RawLog))
 	if err != nil || !strings.Contains(string(raw), "token=secret") {
 		t.Fatalf("raw evidence was not preserved: err=%v raw=%q", err, raw)
 	}
 
-	excerptPath := filepath.Join(filepath.Dir(filepath.Join(repo, failed.Result.SummaryJSON)), filepath.FromSlash(excerpt.ExcerptPath))
+	excerptPath := filepath.Join(filepath.Dir(filepath.Join(repo, failed.Result.SummaryJSON)), filepath.FromSlash(excerpt["excerpt_path"]))
 	if err := os.WriteFile(excerptPath, []byte("TypeError: token=secret copied from raw log\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +309,7 @@ func TestBinaryMCPLifecycleAndBoundedEvidence(t *testing.T) {
 		"invocation_id": failed.InvocationID,
 		"failure_id":    "token=secret",
 	}, "token=secret")
-	if err := os.WriteFile(excerptPath, []byte(excerpt.Content), 0o644); err != nil {
+	if err := os.WriteFile(excerptPath, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	callMCPTool[struct {
@@ -697,8 +711,8 @@ func TestBinaryMCPListsCompletedStandaloneEvidence(t *testing.T) {
 
 	// An empty argument object and an absent one must both satisfy the schema.
 	for _, arguments := range []map[string]any{{}, nil} {
-		empty := callMCPTool[mcpBinaryRunListing](t, ctx, session, "list_runs", arguments)
-		if len(empty.Runs) != 0 || empty.RunsTruncated {
+		empty := callMCPTool[map[string]json.RawMessage](t, ctx, session, "list_runs", arguments)
+		if string(empty["runs"]) != "[]" || string(empty["runs_truncated"]) != "false" {
 			t.Fatalf("expected no completed evidence before the first run: %+v", empty)
 		}
 	}
@@ -709,16 +723,37 @@ func TestBinaryMCPListsCompletedStandaloneEvidence(t *testing.T) {
 		t.Fatalf("unexpected run result: %+v", started.Result)
 	}
 
-	listed := callMCPTool[mcpBinaryRunListing](t, ctx, session, "list_runs", map[string]any{"tags": []string{"unit"}, "status": "failed"})
-	if len(listed.Runs) != 1 || listed.RunsTruncated {
-		t.Fatalf("list_runs = %+v, want the single completed failed run", listed)
+	scoped, _ := runBinaryJSONWithExit(t, bin, repo, 7, "--run-id", "slot", "run", "fail")
+	if scoped.Status != model.RunStatusFailed || scoped.ExitCode != 7 || !strings.HasPrefix(scoped.StatusJSON, ".gaori/runs/scoped/slot/artifacts/test/") {
+		t.Fatalf("unexpected scoped run result: %+v", scoped)
 	}
-	run := listed.Runs[0]
-	if run.CommandID != "fail" || run.Status != string(model.RunStatusFailed) || run.ExitCode != 7 {
-		t.Fatalf("unexpected listing: %+v", run)
+	if _, err := os.Stat(filepath.Join(repo, scoped.StatusJSON)); err != nil {
+		t.Fatalf("missing terminal status for the matching scoped run: %v", err)
 	}
-	if !strings.HasPrefix(run.SummaryJSON, ".gaori/runs/standalone/") || !strings.HasSuffix(run.SummaryMarkdown, "fail.summary.md") {
-		t.Fatalf("unexpected artifact references: %+v", run)
+
+	listed := callMCPTool[map[string]json.RawMessage](t, ctx, session, "list_runs", map[string]any{"tags": []string{"unit"}, "status": "failed"})
+	var runs []map[string]json.RawMessage
+	if err := json.Unmarshal(listed["runs"], &runs); err != nil || len(listed) != 3 || len(runs) != 1 ||
+		string(listed["skipped_runs"]) != "0" || string(listed["runs_truncated"]) != "false" {
+		t.Fatalf("list_runs = %+v (%v), want only the completed standalone run", listed, err)
+	}
+	run := runs[0]
+	legacyKeys := []string{"run_dir", "command_id", "tags", "status", "exit_code", "extractor_status", "failure_count",
+		"updated_at", "summary_markdown", "summary_json", "status_json"}
+	if len(run) != len(legacyKeys) {
+		t.Fatalf("unexpected list_runs row keys: %v", run)
+	}
+	for _, key := range legacyKeys {
+		if _, ok := run[key]; !ok {
+			t.Fatalf("list_runs row missing %q: %v", key, run)
+		}
+	}
+	if string(run["command_id"]) != `"fail"` || string(run["status"]) != `"failed"` || string(run["exit_code"]) != "7" {
+		t.Fatalf("unexpected listing: %v", run)
+	}
+	if !strings.HasPrefix(started.Result.SummaryJSON, ".gaori/runs/standalone/") || !strings.HasSuffix(started.Result.SummaryMarkdown, "fail.summary.md") ||
+		string(run["summary_json"]) != strconv.Quote(started.Result.SummaryJSON) || string(run["summary_markdown"]) != strconv.Quote(started.Result.SummaryMarkdown) {
+		t.Fatalf("unexpected artifact references: %v", run)
 	}
 
 	encoded, err := json.Marshal(listed)
@@ -732,16 +767,4 @@ func TestBinaryMCPListsCompletedStandaloneEvidence(t *testing.T) {
 	if strings.Contains(string(encoded), "invocation_id") {
 		t.Fatalf("listing exposed an invocation identity: %s", encoded)
 	}
-}
-
-type mcpBinaryRunListing struct {
-	Runs []struct {
-		CommandID       string `json:"command_id"`
-		Status          string `json:"status"`
-		ExitCode        int    `json:"exit_code"`
-		SummaryJSON     string `json:"summary_json"`
-		SummaryMarkdown string `json:"summary_markdown"`
-	} `json:"runs"`
-	SkippedRuns   int  `json:"skipped_runs"`
-	RunsTruncated bool `json:"runs_truncated"`
 }

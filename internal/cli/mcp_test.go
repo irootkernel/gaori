@@ -10,7 +10,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -172,27 +174,47 @@ func TestMCPCommandStatsMatchesCLIAndDoesNotExecuteCommand(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
 	writeRunsInsightConfig(t, repo)
-	clean := false
+	clean, dirty := false, true
 	writeRunsInsightRun(t, repo, "20260801T000000", runsInsightFixture{durationMS: 1000, revision: runsRevisionA, dirty: &clean})
 	writeRunsInsightRun(t, repo, "20260802T000000", runsInsightFixture{durationMS: 3000, revision: runsRevisionA, dirty: &clean})
+	writeRunsInsightRun(t, repo, "20260803T000000", runsInsightFixture{durationMS: 19000, revision: runsRevisionA, dirty: &dirty})
 
 	session := newMCPTestSession(t, newMCPManager(globalOptions{RepoRoot: repo}))
-	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_command_stats", Arguments: map[string]any{
-		"command_id": "unit", "git_revision": runsRevisionA, "limit": 1,
-	}})
-	if err != nil || result.IsError {
-		t.Fatalf("get_command_stats: result=%+v err=%v", result, err)
-	}
-	mcpStats := decodeMCPOutput[insights.CommandStats](t, result)
+	for _, test := range []struct {
+		name         string
+		includeDirty bool
+		wantMeanMS   int64
+	}{
+		{name: "clean_only", wantMeanMS: 2000},
+		{name: "include_dirty", includeDirty: true, wantMeanMS: 11000},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "get_command_stats", Arguments: map[string]any{
+				"command_id": "unit", "git_revision": runsRevisionA, "limit": 2, "include_dirty": test.includeDirty,
+			}})
+			if err != nil || result.IsError {
+				t.Fatalf("get_command_stats: result=%+v err=%v", result, err)
+			}
+			mcpJSON := decodeMCPOutput[json.RawMessage](t, result)
+			var stats insights.CommandStats
+			if err := json.Unmarshal(mcpJSON, &stats); err != nil {
+				t.Fatal(err)
+			}
+			passed := stats.Outcomes["passed"].Distribution
+			if stats.Schema != "gaori-command-stats.v1" || stats.ObservedTerminalCount != 2 || passed == nil || passed.MeanMS != test.wantMeanMS {
+				t.Fatalf("unexpected flat stats for %s: %s", test.name, mcpJSON)
+			}
 
-	expected, _, _, err := loadRunsInsightStats(globalOptions{RepoRoot: repo}, "stats", []string{"unit", "--git-revision", runsRevisionA, "--limit", "1"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	mcpJSON, _ := json.Marshal(mcpStats)
-	expectedJSON, _ := json.Marshal(expected)
-	if !bytes.Equal(mcpJSON, expectedJSON) {
-		t.Fatalf("MCP stats differ from CLI engine:\nMCP  %s\nCLI  %s", mcpJSON, expectedJSON)
+			args := []string{"--repo", repo, "--json", "runs", "stats", "unit", "--git-revision", runsRevisionA, "--limit", "2"}
+			if test.includeDirty {
+				args = append(args, "--include-dirty")
+			}
+			exit, stdout, stderr := runMain(t, args...)
+			if exit != 0 || stderr != "" {
+				t.Fatalf("CLI stats exit=%d stdout=%s stderr=%s", exit, stdout, stderr)
+			}
+			assertMCPInsightJSONParity(t, mcpJSON, requireObservationJSON(t, []byte(stdout), "gaori.runs-stats/v1")["data"])
+		})
 	}
 	if _, err := os.Stat(filepath.Join(repo, "must-not-run")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("historical lookup executed the configured command: %v", err)
@@ -203,9 +225,15 @@ func TestMCPEstimateRunPhaseSemanticsAreEphemeralAndReadOnly(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
 	writeRunsInsightConfig(t, repo)
-	clean := false
-	writeRunsInsightRun(t, repo, "20260801T000000", runsInsightFixture{durationMS: 2000, revision: runsRevisionA, dirty: &clean})
-	writeRunsInsightRun(t, repo, "20260802T000000", runsInsightFixture{durationMS: 4000, revision: runsRevisionA, dirty: &clean})
+	clean, dirty := false, true
+	// Both outliers change the calculation if selection admits the wrong runs.
+	writeRunsInsightRun(t, repo, "20260801T000000", runsInsightFixture{durationMS: 180000, revision: runsRevisionA, dirty: &clean})
+	for day := 2; day <= 21; day++ {
+		writeRunsInsightRun(t, repo, fmt.Sprintf("202608%02dT000000", day), runsInsightFixture{
+			durationMS: 30000 + int64(day)*1000, revision: runsRevisionA, dirty: &clean,
+		})
+	}
+	writeRunsInsightRun(t, repo, "20260822T000000", runsInsightFixture{durationMS: 260000, revision: runsRevisionA, dirty: &dirty})
 
 	manager := newMCPManager(globalOptions{RepoRoot: repo})
 	finishedResult := &runResult{Command: "unit", Status: model.RunStatusPassed, ExitCode: 0, DurationMS: 2500}
@@ -222,9 +250,50 @@ func TestMCPEstimateRunPhaseSemanticsAreEphemeralAndReadOnly(t *testing.T) {
 	if err != nil || queued.ElapsedMS != nil || queued.Estimate != nil || queued.Result != nil {
 		t.Fatalf("queued estimate = %+v, err=%v", queued, err)
 	}
-	executing, err := manager.estimateRun("run-000002", runsRevisionA, false)
-	if err != nil || executing.ElapsedMS == nil || *executing.ElapsedMS < 1400 || executing.Estimate == nil || executing.Estimate.Schema != "gaori-command-estimate.v1" {
-		t.Fatalf("executing estimate = %+v, err=%v", executing, err)
+	before := invocations["run-000002"].read()
+	session := newMCPTestSession(t, manager)
+	for _, test := range []struct {
+		name         string
+		includeDirty bool
+		wantMeanMS   int64
+	}{
+		{name: "clean_only", wantMeanMS: 41500},
+		{name: "include_dirty", includeDirty: true, wantMeanMS: 52900},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "estimate_run", Arguments: map[string]any{
+				"invocation_id": before.InvocationID, "git_revision": runsRevisionA, "include_dirty": test.includeDirty,
+			}})
+			if err != nil || result.IsError {
+				t.Fatalf("estimate_run: result=%+v err=%v", result, err)
+			}
+			mcpJSON := decodeMCPOutput[json.RawMessage](t, result)
+			fields := requireJSONFields(t, mcpJSON, "schema", "invocation_id", "revision", "phase", "elapsed_ms", "estimate")
+			var executing mcpRunEstimate
+			if err := json.Unmarshal(mcpJSON, &executing); err != nil {
+				t.Fatal(err)
+			}
+			if executing.Schema != "gaori-run-estimate.v1" || executing.InvocationID != before.InvocationID ||
+				executing.Revision != before.Revision || executing.Phase != mcpPhaseExecuting || executing.ElapsedMS == nil || *executing.ElapsedMS < 1400 {
+				t.Fatalf("unexpected flat executing estimate: %s", mcpJSON)
+			}
+			estimate := executing.Estimate
+			if estimate == nil || estimate.Schema != "gaori-command-estimate.v1" || estimate.SuccessfulSampleCount != 20 ||
+				estimate.Targets["mean"].TargetMS != test.wantMeanMS || estimate.Conditional.Availability != insights.Available ||
+				estimate.Conditional.MeanMS != test.wantMeanMS-*executing.ElapsedMS || estimate.Conditional.MedianMS <= 0 || estimate.Conditional.P80MS <= 0 {
+				t.Fatalf("unexpected estimate for %s: %s", test.name, fields["estimate"])
+			}
+
+			args := []string{"--repo", repo, "--json", "runs", "estimate", "unit", "--git-revision", runsRevisionA, "--elapsed-ms", strconv.FormatInt(*executing.ElapsedMS, 10)}
+			if test.includeDirty {
+				args = append(args, "--include-dirty")
+			}
+			exit, stdout, stderr := runMain(t, args...)
+			if exit != 0 || stderr != "" {
+				t.Fatalf("CLI estimate exit=%d stdout=%s stderr=%s", exit, stdout, stderr)
+			}
+			assertMCPInsightJSONParity(t, fields["estimate"], requireObservationJSON(t, []byte(stdout), "gaori.runs-estimate/v1")["data"])
+		})
 	}
 	materializing, err := manager.estimateRun("run-000003", runsRevisionA, false)
 	if err != nil || materializing.ElapsedMS != nil || materializing.Estimate != nil || materializing.Result != nil {
@@ -239,10 +308,23 @@ func TestMCPEstimateRunPhaseSemanticsAreEphemeralAndReadOnly(t *testing.T) {
 		t.Fatalf("ad-hoc estimate = %+v, err=%v", adHoc, err)
 	}
 
-	before := invocations["run-000002"].read()
 	unchanged, err := manager.wait(context.Background(), "run-000002", before.Revision, 10*time.Millisecond)
 	if err != nil || unchanged.Changed || unchanged.Revision != before.Revision || unchanged.CancellationRequested {
 		t.Fatalf("estimate changed or woke invocation: before=%+v after=%+v err=%v", before, unchanged, err)
+	}
+}
+
+func assertMCPInsightJSONParity(t *testing.T, mcpJSON, cliJSON json.RawMessage) {
+	t.Helper()
+	var mcpData, cliData map[string]any
+	if err := json.Unmarshal(mcpJSON, &mcpData); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(cliJSON, &cliData); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(mcpData, cliData) {
+		t.Fatalf("MCP differs from CLI data:\nMCP  %s\nCLI  %s", mcpJSON, cliJSON)
 	}
 }
 

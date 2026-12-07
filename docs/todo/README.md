@@ -13,7 +13,7 @@ Add a `TODO-*.md` candidate only when the proposed work is epic-sized and has no
 ## Adopted active-epic dossiers
 
 - [`AQADP`](TODO-AQADP.md) — current cross-task guidance for the deferred qualification and downstream-adoption epic.
-- [`OBSRV`](TODO-OBSRV.md) — planned CLI observation profile: read envelope, handshake, run-addressed reads, listing, and the consumer-first cutover.
+- [`OBSRV`](TODO-OBSRV.md) — cross-task guidance for the CLI observation profile, including the read envelope, handshake, run-addressed reads, listing, and consumer-first release sequence.
 - [`CTXRF`](TODO-CTXRF.md) — planned correlation context refs recorded as opaque attribution hints.
 
 Each dossier identifies its roadmap epic and owns its goal, scope, approach, task objectives, required and prohibited actions, and acceptance. On epic closeout, promote durable information to its canonical role owner, remove the dossier from this index, delete the dossier, and replace the roadmap `Detailed SOT` link with `Canonical Outcomes` links.
