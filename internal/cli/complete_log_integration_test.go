@@ -263,14 +263,18 @@ func TestCompleteLogCrossSurfaceBoundaries(t *testing.T) {
 }
 
 // completeLogCLIJSON runs one public CLI command that must succeed with JSON output.
-func completeLogCLIJSON[T any](t *testing.T, repo string, args ...string) T {
+func completeLogCLIJSON[T any](t *testing.T, repo, schema string, args ...string) T {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
 	if code := Main(append([]string{"--repo", repo, "--json"}, args...), &stdout, &stderr); code != 0 {
 		t.Fatalf("%v exit %d: %s%s", args, code, stdout.String(), stderr.String())
 	}
+	raw := stdout.Bytes()
+	if schema != "" {
+		raw = observationIntegrationData(t, raw, schema)
+	}
 	var value T
-	if err := json.Unmarshal(stdout.Bytes(), &value); err != nil {
+	if err := json.Unmarshal(raw, &value); err != nil {
 		t.Fatalf("decode %v: %v: %s", args, err, stdout.String())
 	}
 	return value
@@ -379,11 +383,11 @@ func TestCompleteLogEncodingAndRedaction(t *testing.T) {
 			if surface != "configured" {
 				return
 			}
-			proposal := completeLogCLIJSON[model.RuleProposal](t, repo, "rules", "propose", "--summary", result.SummaryJSON, "--failure", "F004")
+			proposal := completeLogCLIJSON[model.RuleProposal](t, repo, "", "rules", "propose", "--summary", result.SummaryJSON, "--failure", "F004")
 			if proposal.Rule.Provenance.SourceLogSHA256 != summary.RawLogSHA256 || proposal.Rule.Provenance.SourceSpan != summary.Failures[3].RawSpan || proposal.Rule.Match.Start.Regex != "^neutral$" {
 				t.Fatalf("proposal from malformed-signature failure: %+v", proposal.Rule)
 			}
-			stats := completeLogCLIJSON[insights.CommandStats](t, repo, "runs", "stats", "unit")
+			stats := completeLogCLIJSON[insights.CommandStats](t, repo, runsStatsObservationSchema, "runs", "stats", "unit")
 			if stats.ObservedTerminalCount != 1 || stats.SkippedRuns != 0 {
 				t.Fatalf("run insights did not retain the malformed-signature run: %+v", stats)
 			}

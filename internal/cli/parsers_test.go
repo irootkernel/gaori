@@ -26,7 +26,7 @@ func TestParsersListReportsEveryRegistryLabel(t *testing.T) {
 		t.Fatalf("exit=%d stderr=%s", exitCode, stderr.String())
 	}
 	var result parsersListResult
-	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+	if err := json.Unmarshal(requireObservationJSON(t, stdout.Bytes(), "gaori.parsers-list/v1")["data"], &result); err != nil {
 		t.Fatal(err)
 	}
 	want := extract.SupportedParsers()
@@ -59,7 +59,7 @@ func TestParsersDetectReportsCandidatesWithoutArtifacts(t *testing.T) {
 		t.Fatalf("exit=%d stderr=%s", exitCode, stderr.String())
 	}
 	var result parsersDetectResult
-	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+	if err := json.Unmarshal(requireObservationJSON(t, stdout.Bytes(), "gaori.parsers-detect/v1")["data"], &result); err != nil {
 		t.Fatal(err)
 	}
 	if len(result.Parsers) != len(extract.SupportedParsers()) {
@@ -175,7 +175,7 @@ func TestParsersDetectScansCompleteRawLog(t *testing.T) {
 		t.Fatalf("exit=%d stderr=%s", exitCode, stderr.String())
 	}
 	var result parsersDetectResult
-	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+	if err := json.Unmarshal(requireObservationJSON(t, stdout.Bytes(), "gaori.parsers-detect/v1")["data"], &result); err != nil {
 		t.Fatal(err)
 	}
 	if result.Truncated || result.ScannedBytes != len(large) || result.TotalBytes != len(large) {
@@ -289,7 +289,7 @@ func TestParsersCatalogReportsCodeOwnedMetadata(t *testing.T) {
 		t.Fatalf("exit=%d stderr=%s", exitCode, stderr.String())
 	}
 	var result parsersCatalogResult
-	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+	if err := json.Unmarshal(requireObservationJSON(t, stdout.Bytes(), "gaori.parsers-catalog/v1")["data"], &result); err != nil {
 		t.Fatal(err)
 	}
 	if result.SchemaVersion != "gaori-parser-catalog.v1" {
@@ -334,7 +334,9 @@ func TestParsersCatalogIsJSONOnly(t *testing.T) {
 			if exitCode := Main(args, &stdout, &stderr); exitCode != 2 {
 				t.Fatalf("exit=%d, want 2 (stdout=%s stderr=%s)", exitCode, stdout.String(), stderr.String())
 			}
-			if stdout.Len() != 0 {
+			if slices.Contains(args, "--json") {
+				requireObservationErrorJSON(t, stdout.Bytes(), "invalid_arguments")
+			} else if stdout.Len() != 0 {
 				t.Fatalf("stdout = %q, want empty", stdout.String())
 			}
 			if !strings.Contains(stderr.String(), "usage: gaori --json parsers catalog") {
@@ -383,7 +385,9 @@ func TestParsersRejectsUnsupportedInput(t *testing.T) {
 			if exitCode := Main(args, &stdout, &stderr); exitCode != 2 {
 				t.Fatalf("exit=%d, want 2 (stdout=%s stderr=%s)", exitCode, stdout.String(), stderr.String())
 			}
-			if stdout.Len() != 0 {
+			if slices.Contains(args, "--json") {
+				requireObservationErrorJSON(t, stdout.Bytes(), "invalid_arguments")
+			} else if stdout.Len() != 0 {
 				t.Fatalf("stdout = %q, want empty", stdout.String())
 			}
 		})

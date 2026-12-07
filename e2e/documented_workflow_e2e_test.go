@@ -63,13 +63,15 @@ func TestDocumentedCLIWorkflowAgainstFreshFixture(t *testing.T) {
 		t.Fatalf("human version is not semantic: %q", humanVersion)
 	}
 	var jsonVersion struct {
-		Name    string `json:"name"`
-		Version string `json:"version"`
+		Name        string            `json:"name"`
+		Version     string            `json:"version"`
+		ReadSchemas []json.RawMessage `json:"read_schemas"`
+		Errors      []json.RawMessage `json:"errors"`
 	}
 	if err := json.Unmarshal([]byte(versionLines[1]), &jsonVersion); err != nil {
 		t.Fatalf("decode JSON version output %q: %v", versionLines[1], err)
 	}
-	if jsonVersion.Name != "gaori" || jsonVersion.Version != "v"+humanVersion {
+	if jsonVersion.Name != "gaori" || jsonVersion.Version != "v"+humanVersion || len(jsonVersion.ReadSchemas) != 9 || len(jsonVersion.Errors) != 14 {
 		t.Fatalf("version surfaces disagree: human=%q JSON=%+v", versionLines[0], jsonVersion)
 	}
 	if got := strings.Count(userInterface, `cli_version: "`+humanVersion+`"`); got != 2 {
@@ -88,6 +90,16 @@ func TestDocumentedCLIWorkflowAgainstFreshFixture(t *testing.T) {
 		t.Fatalf("configured output does not report failure: %s", configured)
 	}
 	assertDocumentedArtifacts(t, repo, "example-run")
+	listArgs := []string{"runs", "list", "--scope", "scoped", "--run-id", "example-run", "--limit", "1"}
+	humanList := runDocumentedCommand(t, bin, repo, 0, listArgs...)
+	if !strings.Contains(humanList, "  summary: .gaori/runs/scoped/example-run/artifacts/test/unit.summary.md") {
+		t.Fatalf("documented summary lookup: %s", humanList)
+	}
+	jsonList := runDocumentedCommand(t, bin, repo, 0, append([]string{"--json"}, listArgs...)...)
+	listing := binaryObservationFields(t, []byte(jsonList), "gaori.runs-list/v1")
+	if string(listing["page"]) != `{"next_cursor":null}` || !strings.Contains(string(listing["data"]), `"native_id":"scoped.example-run.unit"`) {
+		t.Fatalf("documented JSON inventory: %s", jsonList)
+	}
 
 	adhoc := runDocumentationBlock(t, bin, repo, 1,
 		markdownCodeBlockAfter(t, userInterface, "Ad-hoc run without project config commands", "bash"))

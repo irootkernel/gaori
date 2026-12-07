@@ -40,6 +40,16 @@ func TestBinaryRemovedOptionsFailBeforeVersionDispatch(t *testing.T) {
 			}
 		})
 	}
+	repo := t.TempDir()
+	for _, args := range [][]string{
+		{"--json", "--version", "runs", "bogus"},
+		{"--json", "--version", "config", "check", "--verbose"},
+	} {
+		requireBinaryObservationError(t, invokeObservationBinary(t, bin, repo, 2, args...), "invalid_arguments")
+	}
+	if stdout := invokeObservationBinary(t, bin, repo, 2, "--json", "--bogus", "mcp"); len(stdout) != 0 {
+		t.Fatalf("invalid MCP launch wrote to stdout: %s", stdout)
+	}
 }
 
 func TestBinaryGlobalOptionAfterPositionalOptionName(t *testing.T) {

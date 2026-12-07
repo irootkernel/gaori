@@ -57,6 +57,16 @@ type ListPage struct {
 	NextCursor  *string
 }
 
+// ValidateListPage validates a page request before any run artifacts are read.
+func ValidateListPage(selectors ListSelectors, limit *int, cursor *string) error {
+	snapshot, _, err := newListSnapshot(selectors)
+	if err != nil {
+		return err
+	}
+	_, err = snapshot.Page(limit, cursor)
+	return err
+}
+
 // Page continues after the cursor key even if its original row is gone or has
 // moved. Scoped reruns can therefore move across an existing page boundary.
 func (snapshot ListSnapshot) Page(limit *int, cursor *string) (ListPage, error) {

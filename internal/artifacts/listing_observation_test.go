@@ -142,7 +142,8 @@ func TestListRunsScopesAndLiveness(t *testing.T) {
 				return advisoryLockContended, nil
 			})
 			if calls != 2 || changes == 1 && (err != nil || len(got.Runs) != 1 || got.Runs[0].AttemptID != "replacement") ||
-				changes == 2 && (!errors.Is(err, errObservationChanged) || model.ExitCodeFor(err) != int(model.ExitCodeArtifactError)) {
+				changes == 2 && (!errors.Is(err, errObservationChanged) || !errors.Is(err, ObservationIntegrityError) ||
+					model.ExitCodeFor(err) != int(model.ExitCodeArtifactError)) {
 				t.Fatalf("%d changes, %d probes: %+v %v", changes, calls, got, err)
 			}
 		}

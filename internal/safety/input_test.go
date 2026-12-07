@@ -174,12 +174,12 @@ func TestReadRegularFileFaultsReturnNilData(t *testing.T) {
 		{name: "close fault after complete read", file: &fakeRegularFile{data: []byte("complete"), closeErr: closeFault}, want: closeFault},
 		{name: "read fault wins over close fault", file: &fakeRegularFile{data: []byte("partial"), readErr: readFault, closeErr: closeFault}, want: readFault},
 	} {
-		data, err := readRegularFile(path, func(string) (regularFile, error) {
+		data, err := readRegularFile(path, os.Stat, func(string) (regularFile, error) {
 			if test.openErr != nil {
 				return nil, test.openErr
 			}
 			return test.file, nil
-		})
+		}, io.ReadAll)
 		if data != nil {
 			t.Fatalf("%s: data = %q, want nil", test.name, data)
 		}

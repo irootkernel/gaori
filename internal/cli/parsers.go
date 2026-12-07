@@ -1,7 +1,7 @@
 package cli
 
 import (
-	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -17,6 +17,10 @@ const (
 	parsersListUsage    = "usage: gaori parsers list"
 	parsersDetectUsage  = "usage: gaori parsers detect <raw-log>"
 	parsersCatalogUsage = "usage: gaori --json parsers catalog"
+
+	parsersListObservationSchema    = "gaori.parsers-list/v1"
+	parsersCatalogObservationSchema = "gaori.parsers-catalog/v1"
+	parsersDetectObservationSchema  = "gaori.parsers-detect/v1"
 )
 
 const parsersDetectDisclaimer = "Choose one label explicitly with --parser <label>; summarize with that label to see its evidence."
@@ -43,45 +47,40 @@ type parsersDetectResult struct {
 
 // parsersCommand serves read-only parser discovery. It reports candidates and
 // never selects a parser, so it introduces no fallback after a specialized miss.
-// Neither subcommand loads project config: the output carries only registry label
+// No subcommand loads project config: the output carries only registry label
 // names, counts, and verdicts, so there is nothing to redact.
-func parsersCommand(opts globalOptions, args []string, stdout, stderr io.Writer) int {
-	if opts.OutputDir != "" || opts.RunID != "" || opts.ConfigPath != "" {
-		writeLine(stderr, "parsers commands support only the --repo and --json global options")
-		return int(model.ExitCodeConfigError)
+func parsersCommand(opts globalOptions, args []string, stdout, stderr io.Writer, info BuildInfo) int {
+	if opts.configSet || opts.outputDirSet || opts.runIDSet || opts.OutputDir != "" || opts.RunID != "" || opts.ConfigPath != "" {
+		return writeObservationFailureCode(opts, stdout, stderr, info, "invalid_arguments", errors.New("parsers commands support only the --repo and --json global options"))
 	}
 	if len(args) == 0 {
-		writeLine(stderr, parsersUsage)
-		return int(model.ExitCodeConfigError)
+		return writeObservationFailureCode(opts, stdout, stderr, info, "invalid_arguments", errors.New(parsersUsage))
 	}
 	switch args[0] {
 	case "list":
-		return parsersListCommand(opts, args[1:], stdout, stderr)
+		return parsersListCommand(opts, args[1:], stdout, stderr, info)
 	case "detect":
-		return parsersDetectCommand(opts, args[1:], stdout, stderr)
+		return parsersDetectCommand(opts, args[1:], stdout, stderr, info)
 	case "catalog":
-		return parsersCatalogCommand(opts, args[1:], stdout, stderr)
+		return parsersCatalogCommand(opts, args[1:], stdout, stderr, info)
 	default:
-		writeLine(stderr, parsersUsage)
-		return int(model.ExitCodeConfigError)
+		return writeObservationFailureCode(opts, stdout, stderr, info, "invalid_arguments", errors.New(parsersUsage))
 	}
 }
 
-func parsersListCommand(opts globalOptions, args []string, stdout, stderr io.Writer) int {
+func parsersListCommand(opts globalOptions, args []string, stdout, stderr io.Writer, info BuildInfo) int {
 	fs := flag.NewFlagSet("parsers list", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	if err := fs.Parse(args); err != nil {
-		writeLine(stderr, err)
-		return int(model.ExitCodeConfigError)
+		return writeObservationFailureCode(opts, stdout, stderr, info, "invalid_arguments", err)
 	}
 	if len(fs.Args()) != 0 {
-		writeLine(stderr, parsersListUsage)
-		return int(model.ExitCodeConfigError)
+		return writeObservationFailureCode(opts, stdout, stderr, info, "invalid_arguments", errors.New(parsersListUsage))
 	}
 
 	labels := extract.SupportedParsers()
 	if opts.JSON {
-		return writeParsersJSON(parsersListResult{Parsers: labels}, stdout, stderr)
+		return writeObservationResult(opts, stdout, stderr, info, parsersListObservationSchema, parsersListResult{Parsers: labels}, nil)
 	}
 	for _, label := range labels {
 		writeLine(stdout, label)
@@ -95,44 +94,43 @@ func parsersListCommand(opts globalOptions, args []string, stdout, stderr io.Wri
 // of inventing a human rendering of maturity metadata. Like the other parsers
 // subcommands it loads no project config, executes nothing, and creates no
 // artifacts, so there is nothing to redact.
-func parsersCatalogCommand(opts globalOptions, args []string, stdout, stderr io.Writer) int {
+func parsersCatalogCommand(opts globalOptions, args []string, stdout, stderr io.Writer, info BuildInfo) int {
 	fs := flag.NewFlagSet("parsers catalog", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	if err := fs.Parse(args); err != nil {
-		writeLine(stderr, err)
-		return int(model.ExitCodeConfigError)
+		return writeObservationFailureCode(opts, stdout, stderr, info, "invalid_arguments", err)
 	}
 	if len(fs.Args()) != 0 {
-		writeLine(stderr, parsersCatalogUsage)
-		return int(model.ExitCodeConfigError)
+		return writeObservationFailureCode(opts, stdout, stderr, info, "invalid_arguments", errors.New(parsersCatalogUsage))
 	}
 	if !opts.JSON {
 		writeLine(stderr, "parsers catalog is JSON-only: pass --json")
 		writeLine(stderr, parsersCatalogUsage)
 		return int(model.ExitCodeConfigError)
 	}
-	return writeParsersJSON(parsersCatalogResult{
+	return writeObservationResult(opts, stdout, stderr, info, parsersCatalogObservationSchema, parsersCatalogResult{
 		SchemaVersion: parsersCatalogSchemaVersion,
 		Parsers:       extract.ParserCatalog(),
-	}, stdout, stderr)
+	}, nil)
 }
 
-func parsersDetectCommand(opts globalOptions, args []string, stdout, stderr io.Writer) int {
+func parsersDetectCommand(opts globalOptions, args []string, stdout, stderr io.Writer, info BuildInfo) int {
 	fs := flag.NewFlagSet("parsers detect", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	if err := fs.Parse(args); err != nil {
-		writeLine(stderr, err)
-		return int(model.ExitCodeConfigError)
+		return writeObservationFailureCode(opts, stdout, stderr, info, "invalid_arguments", err)
 	}
 	if len(fs.Args()) != 1 {
-		writeLine(stderr, parsersDetectUsage)
-		return int(model.ExitCodeConfigError)
+		return writeObservationFailureCode(opts, stdout, stderr, info, "invalid_arguments", errors.New(parsersDetectUsage))
 	}
 
-	raw, err := readDetectRawLog(opts.RepoRoot, fs.Arg(0), fileImportIO().openSource)
+	repoRoot, err := resolveRepoRoot(opts.RepoRoot)
 	if err != nil {
-		writeLine(stderr, err)
-		return model.ExitCodeFor(err)
+		return writeObservationFailureCode(opts, stdout, stderr, info, "input_unreadable", err)
+	}
+	raw, err := readDetectRawLog(repoRoot, fs.Arg(0), fileImportIO().openSource)
+	if err != nil {
+		return writeObservationFailureCode(opts, stdout, stderr, info, "input_unreadable", err)
 	}
 
 	// Both counts are the bytes read; truncated stays false for JSON compatibility.
@@ -149,7 +147,7 @@ func parsersDetectCommand(opts globalOptions, args []string, stdout, stderr io.W
 	}
 
 	if opts.JSON {
-		return writeParsersJSON(result, stdout, stderr)
+		return writeObservationResult(opts, stdout, stderr, info, parsersDetectObservationSchema, result, nil)
 	}
 	writeLine(stdout, "Parser candidates (detect reports observations; it does not select a parser)")
 	for _, candidate := range result.Parsers {
@@ -215,14 +213,4 @@ func readDetectRawLog(repoRoot, arg string, open func(string) (importFile, error
 
 func detectReadError(err error) error {
 	return model.NewGaoriError(model.ExitCodeConfigError, "read raw log", err)
-}
-
-func writeParsersJSON(result any, stdout, stderr io.Writer) int {
-	data, err := json.Marshal(result)
-	if err != nil {
-		writeLine(stderr, err)
-		return int(model.ExitCodeArtifactError)
-	}
-	writeLine(stdout, string(data))
-	return 0
 }

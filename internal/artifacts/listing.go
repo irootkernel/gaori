@@ -266,19 +266,14 @@ func ListRuns(repoRoot string, selectors ListSelectors) (ListSnapshot, error) {
 }
 
 func listRunsWithLocker(repoRoot string, selectors ListSelectors, locker advisoryLocker) (ListSnapshot, error) {
-	key, err := normalizeListSelectors(selectors)
+	snapshot, key, err := newListSnapshot(selectors)
 	if err != nil {
 		return ListSnapshot{}, err
 	}
-	encoded, err := json.Marshal(key)
-	if err != nil {
-		return ListSnapshot{}, err
-	}
-	snapshot := ListSnapshot{Runs: make([]ObservedListing, 0), selectorDigest: SHA256(encoded), scope: key.Scope, runID: key.RunID}
 	for _, scope := range []ListScope{ListScopeStandalone, ListScopeScoped} {
 		if key.Scope == ListScopeAll || key.Scope == scope {
 			if err := snapshot.scanScope(repoRoot, scope, key, locker); err != nil {
-				return ListSnapshot{}, listingError("inspect "+string(scope)+" runs", err)
+				return ListSnapshot{}, listingError("inspect "+string(scope)+" runs", fmt.Errorf("%w: %w", ObservationIntegrityError, err))
 			}
 		}
 	}
@@ -286,6 +281,18 @@ func listRunsWithLocker(repoRoot string, selectors ListSelectors, locker advisor
 		return compareListSortKey(left.key, right.key)
 	})
 	return snapshot, nil
+}
+
+func newListSnapshot(selectors ListSelectors) (ListSnapshot, listSelectorKey, error) {
+	key, err := normalizeListSelectors(selectors)
+	if err != nil {
+		return ListSnapshot{}, key, err
+	}
+	encoded, err := json.Marshal(key)
+	if err != nil {
+		return ListSnapshot{}, key, err
+	}
+	return ListSnapshot{Runs: make([]ObservedListing, 0), selectorDigest: SHA256(encoded), scope: key.Scope, runID: key.RunID}, key, nil
 }
 
 func (snapshot *ListSnapshot) scanScope(repoRoot string, scope ListScope, selectors listSelectorKey, locker advisoryLocker) error {
@@ -450,6 +457,9 @@ func readListingSlot(repoRoot string, root *os.Root, stem string, row *ObservedL
 		}
 	}
 	if observationIsTerminal(status, marker) {
+		if (status.GitRevision == "") != (status.GitDirty == nil) {
+			return fmt.Errorf("status artifact %q has incomplete Git provenance", statusName)
+		}
 		row.CommandID, row.Tags, row.AttemptID = status.CommandID, status.Tags, status.AttemptID
 		row.GitRevision, row.GitDirty = status.GitRevision, status.GitDirty
 		row.Terminal = &RunListing{

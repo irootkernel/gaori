@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/irootkernel/gaori/internal/artifacts"
@@ -18,7 +19,7 @@ func TestObservationArgumentsAndEnvelopes(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
 	const id = "scoped.slot.unit"
-	const legacy = `{"content":"evidence","excerpt_path":"excerpts/x.log","failure_id":"--attempt-id"}` + "\n"
+	const legacy = `{"content":"evidence","excerpt_path":"excerpts/x.log","failure_id":"--attempt-id"}`
 	if err := os.Mkdir(filepath.Join(repo, "excerpts"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +36,7 @@ func TestObservationArgumentsAndEnvelopes(t *testing.T) {
 		args []string
 		exit int
 		code string
-		flat string
+		data string
 	}{
 		{"show run id", []string{"runs", "show", id, "--run-id", "other", "--json"}, 2, "invalid_arguments", ""},
 		{"show config empty", []string{"runs", "--config=", "show", id, "--json"}, 2, "invalid_arguments", ""},
@@ -47,10 +48,10 @@ func TestObservationArgumentsAndEnvelopes(t *testing.T) {
 		{"summary plus two", []string{"--json", "excerpt", "--summary=p", id, "F001"}, 2, "invalid_arguments", ""},
 		{"summary plus attempt", []string{"--json", "excerpt", "--summary=p", "--attempt-id=x", "F001"}, 2, "invalid_arguments", ""},
 		{"summary plus missing attempt", []string{"--json", "excerpt", "--summary=p", "--attempt-id"}, 2, "invalid_arguments", ""},
-		{"summary value is attempt flag", []string{"--json", "excerpt", "--summary", "--attempt-id", "F001"}, 2, "", ""},
+		{"summary value is attempt flag", []string{"--json", "excerpt", "--summary", "--attempt-id", "F001"}, 2, "input_unreadable", ""},
 		{"positional failure ID is attempt flag", []string{"--json", "excerpt", "--summary", "p", "--", "--attempt-id"}, 0, "", legacy},
-		{"legacy parse error", []string{"--json", "excerpt", "--typo", "--summary=p", "F001"}, 2, "", ""},
-		{"legacy missing summary value", []string{"--json", "excerpt", "--summary"}, 2, "", ""},
+		{"legacy parse error", []string{"--json", "excerpt", "--typo", "--summary=p", "F001"}, 2, "invalid_arguments", ""},
+		{"legacy missing summary value", []string{"--json", "excerpt", "--summary"}, 2, "invalid_arguments", ""},
 		{"bare excerpt", []string{"--json", "excerpt"}, 2, "invalid_arguments", ""},
 		{"unknown local flag", []string{"--json", "excerpt", "--sensitive-typo", id, "F001"}, 2, "invalid_arguments", ""},
 		{"show malformed global", []string{"--json", "runs", "show", id, "--run-id"}, 2, "invalid_arguments", ""},
@@ -61,11 +62,11 @@ func TestObservationArgumentsAndEnvelopes(t *testing.T) {
 		{"human invalid ID", []string{"excerpt", "../bad", "F001"}, 2, "", ""},
 		{"json missing run", []string{"excerpt", id, "--json", "F001"}, 3, "run_not_found", ""},
 		{"invalid ID", []string{"runs", "show", "--json", "--", "../../secret"}, 2, "invalid_arguments", ""},
-		{"legacy malformed global", []string{"--json", "excerpt", "--summary=p", "F001", "--run-id"}, 2, "", ""},
+		{"legacy malformed global", []string{"--json", "excerpt", "--summary=p", "F001", "--run-id"}, 2, "invalid_arguments", ""},
 		{"run dispatch protected", []string{"--json", "run", "unit", "--run-id"}, 2, "", ""},
 		{"summarize dispatch protected", []string{"--json", "summarize", "raw.log", "--run-id"}, 2, "", ""},
 		{"mcp dispatch protected", []string{"--json", "mcp", "--run-id"}, 2, "", ""},
-		{"runs list dispatch protected", []string{"--json", "runs", "list", "--run-id"}, 2, "", ""},
+		{"runs list dispatch typed", []string{"--json", "runs", "list", "--run-id"}, 2, "invalid_arguments", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
@@ -74,16 +75,18 @@ func TestObservationArgumentsAndEnvelopes(t *testing.T) {
 			if code != tc.exit || (code != 0) != (stderr.Len() != 0) {
 				t.Fatalf("exit=%d stdout=%q stderr=%q", code, &stdout, &stderr)
 			}
-			if tc.code == "" {
-				if stdout.String() != tc.flat {
-					t.Fatalf("stdout=%q want=%q", &stdout, tc.flat)
+			switch {
+			case tc.data != "":
+				envelope := requireObservationJSON(t, stdout.Bytes(), "gaori.excerpt/v1")
+				if string(envelope["data"]) != tc.data {
+					t.Fatalf("data=%s want=%s", envelope["data"], tc.data)
 				}
-				return
-			}
-			fields := requireJSONFields(t, stdout.Bytes(), "schema", "tool_version", "error")
-			body := requireJSONFields(t, fields["error"], "code", "retryable")
-			if string(fields["schema"]) != `"gaori.error/v1"` || string(body["code"]) != strconv.Quote(tc.code) || string(body["retryable"]) != "false" {
-				t.Fatalf("unexpected error envelope: %s", &stdout)
+			case tc.code != "":
+				requireObservationErrorJSON(t, stdout.Bytes(), tc.code)
+			default:
+				if stdout.Len() != 0 {
+					t.Fatalf("stdout=%q want empty", &stdout)
+				}
 			}
 		})
 	}
@@ -123,6 +126,164 @@ func TestObservationArgumentsAndEnvelopes(t *testing.T) {
 			} else if string(data["status"]) != "null" || string(data["liveness"]) != strconv.Quote(row.liveness) || data["duration_ms"] != nil || data["timeout_sec"] == nil {
 				t.Fatalf("marker data: %s", fields["data"])
 			}
+		})
+	}
+}
+
+func requireObservationJSON(t *testing.T, output []byte, schema string) map[string]json.RawMessage {
+	t.Helper()
+	keys := []string{"schema", "tool_version", "source", "data"}
+	if schema == "gaori.runs-list/v1" {
+		keys = append(keys, "page")
+	}
+	fields := requireJSONFields(t, output, keys...)
+	source := requireJSONFields(t, fields["source"], "revision")
+	if string(fields["schema"]) != strconv.Quote(schema) || string(fields["tool_version"]) != `"v0.1.20"` ||
+		string(source["revision"]) != strconv.Quote(artifacts.ObservationRevision(fields["data"], fields["page"])) {
+		t.Fatalf("unexpected observation envelope: %s", output)
+	}
+	return fields
+}
+
+func requireObservationErrorJSON(t *testing.T, output []byte, code string) {
+	t.Helper()
+	fields := requireJSONFields(t, output, "schema", "tool_version", "error")
+	body := requireJSONFields(t, fields["error"], "code", "retryable")
+	if string(fields["schema"]) != `"gaori.error/v1"` || string(fields["tool_version"]) != `"v0.1.20"` ||
+		string(body["code"]) != strconv.Quote(code) || string(body["retryable"]) != "false" {
+		t.Fatalf("unexpected error envelope for %q: %s", code, output)
+	}
+}
+
+func TestObservationDispatchErrors(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		args  []string
+		typed bool
+	}{
+		{[]string{"--json"}, true},
+		{[]string{"--json", "bogus"}, true},
+		{[]string{"--json", "bogus", "--help"}, true},
+		{[]string{"--json", "runs list", "--help"}, true},
+		{[]string{"--json", "runs", "bogus", "--help"}, true},
+		{[]string{"--json", "--version", "runs", "bogus"}, true},
+		{[]string{"--json", "--version", "bogus"}, true},
+		{[]string{"--json", "--version", "runs list"}, true},
+		{[]string{"--json", "--version", "runs"}, true},
+		{[]string{"--json", "runs"}, true},
+		{[]string{"--json", "parsers"}, true},
+		{[]string{"--json", "config"}, true},
+		{[]string{"--json", "parsers", "bogus"}, true},
+		{[]string{"--json", "config", "bogus"}, true},
+		{[]string{"--json", "help", "bogus"}, false},
+		{[]string{"--json", "--bogus", "runs", "list"}, true},
+		{[]string{"--bogus", "runs", "stats", "unit", "--git-revision", "--json"}, false},
+		{[]string{"--json", "config", "check", "--repo"}, true},
+		{[]string{"--json", "--version=bogus", "parsers", "list"}, true},
+		{[]string{"--json", "--repo", "mcp", "bogus"}, true},
+		{[]string{"--json", "--repo", "run", "--config"}, true},
+		{[]string{"--json", "--config", "rules", "--bogus", "runs"}, true},
+		{[]string{"--json", "--output-dir", "config", "--bogus", "mcp"}, false},
+		{[]string{"--json", "--run-id=run", "--bogus", "parsers"}, true},
+		{[]string{"--json", "--bogus", "mcp"}, false},
+		{[]string{"--json", "--sample", "mcp"}, false},
+		{[]string{"--json", "--bogus", "run", "unit"}, false},
+		{[]string{"--json", "--version=bogus", "summarize", "test.log"}, false},
+		{[]string{"--json", "rules", "--repo"}, false},
+		{[]string{"--json", "clean", "--repo"}, false},
+		{[]string{"--json", "version", "--repo"}, false},
+		{[]string{"--json", "help", "--repo"}, false},
+		{[]string{"--json", "mcp", "--repo"}, false},
+		{[]string{"--json=false", "config", "bogus"}, false},
+		{[]string{"--json", "--json=false", "config", "bogus"}, false},
+		{[]string{"--json=true", "config", "bogus"}, true},
+		{[]string{"runs", "bogus", "--", "--json"}, false},
+		{[]string{"--json", "--", "mcp"}, true},
+		{[]string{"runs", "stats", "unit", "--git-revision", "--json"}, false},
+		{[]string{"runs", "stats", "unit", "--limit", "--json"}, false},
+		{[]string{"runs", "stats", "unit", "--elapsed-ms", "--json"}, true},
+		{[]string{"runs", "stats", "unit", "--sample", "--json"}, true},
+		{[]string{"runs", "estimate", "unit", "--elapsed-ms", "--json"}, false},
+		{[]string{"runs", "list", "--cursor", "--json"}, false},
+		{[]string{"--json", "config", "check", "--output-dir="}, true},
+		{[]string{"--json", "config", "check", "--run-id="}, true},
+		{[]string{"--json", "parsers", "list", "--config="}, true},
+		{[]string{"--json", "parsers", "detect", "unit.log", "--output-dir="}, true},
+		{[]string{"--json", "parsers", "catalog", "--run-id="}, true},
+		{[]string{"--json", "runs", "list", "--config="}, true},
+		{[]string{"--json", "runs", "list", "--output-dir="}, true},
+		{[]string{"--json", "runs", "list", "--scope", "scoped", "--run-id="}, true},
+		{[]string{"--json", "runs", "stats", "unit", "--output-dir="}, true},
+		{[]string{"--json", "runs", "stats", "unit", "--run-id="}, true},
+		{[]string{"--json", "runs", "estimate", "unit", "--elapsed-ms", "1", "--output-dir="}, true},
+		{[]string{"--json", "runs", "estimate", "unit", "--elapsed-ms", "1", "--run-id="}, true},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			repo := t.TempDir()
+			writeRunsInsightConfig(t, repo)
+			exit, stdout, stderr := runMain(t, append([]string{"--repo", repo}, tc.args...)...)
+			if exit != 2 || stderr == "" {
+				t.Fatalf("exit=%d stdout=%q stderr=%q", exit, stdout, stderr)
+			}
+			if tc.typed {
+				requireObservationErrorJSON(t, []byte(stdout), "invalid_arguments")
+			} else if stdout != "" {
+				t.Fatalf("protected stdout=%q", stdout)
+			}
+		})
+	}
+}
+
+func TestObservationReadErrorMapping(t *testing.T) {
+	t.Parallel()
+	const malformedConfig = ".gaori/invalid-config.yaml"
+	const corruptStatus = ".gaori/runs/standalone/20260801T000000/unit.status.json"
+	for _, tc := range []struct {
+		name          string
+		args          []string
+		file, content string
+		exit          int
+		code          string
+	}{
+		{"default config", []string{"config", "check"}, "", "", 2, "config_not_found"},
+		{"explicit config", []string{"--config", "secret-name", "config", "check"}, "", "", 2, "config_path_not_found"},
+		{"default insights config", []string{"runs", "stats", "unit"}, "", "", 2, "config_not_found"},
+		{"explicit insights config", []string{"runs", "estimate", "unit", "--elapsed-ms", "1", "--config", "secret-name"}, "", "", 2, "config_path_not_found"},
+		{"invalid config", []string{"--config", malformedConfig, "config", "check"}, malformedConfig, "version: bad", 2, "config_invalid"},
+		{"invalid insights config", []string{"--config", malformedConfig, "runs", "stats", "unit"}, malformedConfig, "version: bad", 2, "config_invalid"},
+		{"invalid stored rule", []string{"config", "check"}, ".gaori/tester/rules/bad.yaml", "rule: [", 2, "config_invalid"},
+		{"missing sample", []string{"config", "check", "--sample", "secret-name"}, "", "", 2, "input_unreadable"},
+		{"missing detect input", []string{"parsers", "detect", "secret-name"}, "", "", 2, "input_unreadable"},
+		{"missing summary", []string{"excerpt", "--summary", "secret-name", "F001"}, "", "", 2, "input_unreadable"},
+		{"nonregular summary", []string{"excerpt", "--summary", ".", "F001"}, "", "", 2, "input_unreadable"},
+		{"malformed summary", []string{"excerpt", "--summary", "bad.json", "F001"}, "bad.json", "{", 2, "input_unreadable"},
+		{"null summary", []string{"excerpt", "--summary", "bad.json", "F001"}, "bad.json", "null", 2, "input_unreadable"},
+		{"oversized summary", []string{"excerpt", "--summary", "large.json", "F001"}, "large.json", strings.Repeat(" ", 65536) + "{}", 2, "input_unreadable"},
+		{"unknown summary failure", []string{"excerpt", "--summary", "summary.json", "F001"}, "summary.json", "{}", 2, "invalid_arguments"},
+		{"unsafe excerpt reference", []string{"excerpt", "--summary", "summary.json", "F001"}, "summary.json", `{"failures":[{"id":"F001","excerpt":"../secret-name"}]}`, 3, "artifact_integrity_error"},
+		{"unconfigured command", []string{"runs", "stats", "secret-name"}, "", "", 2, "invalid_arguments"},
+		{"corrupt history", []string{"runs", "stats", "unit"}, corruptStatus, "{}", 3, "artifact_integrity_error"},
+		{"corrupt listing", []string{"runs", "list"}, corruptStatus, "{}", 3, "artifact_integrity_error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := t.TempDir()
+			if tc.code != "config_not_found" {
+				writeRunsInsightConfig(t, repo)
+			}
+			if tc.file != "" {
+				filename := filepath.Join(repo, tc.file)
+				if err := os.MkdirAll(filepath.Dir(filename), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filename, []byte(tc.content), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			exit, stdout, stderr := runMain(t, append([]string{"--repo", repo, "--json"}, tc.args...)...)
+			if exit != tc.exit || stderr == "" {
+				t.Fatalf("exit=%d stdout=%q stderr=%q", exit, stdout, stderr)
+			}
+			requireObservationErrorJSON(t, []byte(stdout), tc.code)
 		})
 	}
 }

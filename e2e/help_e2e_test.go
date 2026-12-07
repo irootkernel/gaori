@@ -22,6 +22,10 @@ func TestBinaryHelpHierarchy(t *testing.T) {
 		{args: []string{"rules", "search", "tag", "--help"}, want: "gaori rules search"},
 		{args: []string{"runs", "show", "--help"}, want: "gaori.runs-show/v1"},
 		{args: []string{"runs", "list", "--help"}, want: "--scope standalone|scoped|all"},
+		{args: []string{"runs", "list", "--help"}, want: "--cursor <token>"},
+		{args: []string{"runs", "list", "--help"}, want: "defaults to 20 and accepts 1 through 50"},
+		{args: []string{"runs", "list", "--help"}, want: "gaori.runs-list/v1"},
+		{args: []string{"--json", "runs", "--help"}, want: "gaori runs <command>"},
 		{args: []string{"help", "excerpt"}, want: "--summary <summary.json> <failure-id>"},
 		{args: []string{"excerpt", "--help"}, want: "gaori.excerpt/v1"},
 	} {
@@ -45,5 +49,12 @@ func TestBinaryHelpRejectsInvalidCommandPaths(t *testing.T) {
 		if strings.Contains(string(output), "Usage:") {
 			t.Fatalf("gaori %v returned help for invalid path: %s", args, output)
 		}
+	}
+	repo := t.TempDir()
+	for _, args := range [][]string{{"--json", "bogus", "--help"}, {"--json", "runs", "bogus", "--help"}} {
+		requireBinaryObservationError(t, invokeObservationBinary(t, bin, repo, 2, args...), "invalid_arguments")
+	}
+	if stdout := invokeObservationBinary(t, bin, repo, 2, "--json", "help", "bogus"); len(stdout) != 0 {
+		t.Fatalf("explicit help wrote to stdout: %s", stdout)
 	}
 }

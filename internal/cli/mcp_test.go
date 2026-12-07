@@ -185,7 +185,7 @@ func TestMCPCommandStatsMatchesCLIAndDoesNotExecuteCommand(t *testing.T) {
 	}
 	mcpStats := decodeMCPOutput[insights.CommandStats](t, result)
 
-	expected, _, err := loadRunsInsightStats(globalOptions{RepoRoot: repo}, "stats", []string{"unit", "--git-revision", runsRevisionA, "--limit", "1"})
+	expected, _, _, err := loadRunsInsightStats(globalOptions{RepoRoot: repo}, "stats", []string{"unit", "--git-revision", runsRevisionA, "--limit", "1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1023,8 +1023,11 @@ func TestMCPListRunsMatchesCLIRunsListSelectors(t *testing.T) {
 			if exitCode := Main(args, &stdout, &stderr); exitCode != 0 {
 				t.Fatalf("cli exit=%d stderr=%s", exitCode, stderr.String())
 			}
-			var cli runsListResult
-			if err := json.Unmarshal(stdout.Bytes(), &cli); err != nil {
+			var cli struct {
+				Runs        []artifacts.RunListing `json:"runs"`
+				SkippedRuns int                    `json:"skipped_runs"`
+			}
+			if err := json.Unmarshal(requireObservationJSON(t, stdout.Bytes(), "gaori.runs-list/v1")["data"], &cli); err != nil {
 				t.Fatal(err)
 			}
 			if out.SkippedRuns != cli.SkippedRuns {

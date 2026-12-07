@@ -2,6 +2,15 @@
 
 This file records concise shipped outcomes and the planned next stable release. Release notes before v0.1.15 remain under [`docs/releases/`](docs/releases/).
 
+## v0.2.0 - Unreleased
+
+### Changed
+
+- Move the CLI observation reads to their nine advertised JSON schemas in one cutover. Success places the existing read payload under `data`; failures return a typed error on stdout with diagnostics on stderr. Run and summarize results and MCP tool payloads keep their existing formats.
+- Page `runs list` in both output modes with a default of 20, a maximum of 50, and selector-bound `--cursor` continuation. Reject `--limit 0` and use the same scope and native ID row format for all human listings. JSON rows also carry nullable liveness and run ID, and the Git provenance pair when recorded.
+- Require a regular summary file of at most 64 KiB for local `excerpt --summary` reads.
+- Keep both decoders in the four-host `use-gaori` and `use-gaori-status` skills so they can consume earlier flat reads and the newly advertised envelopes.
+
 ## v0.1.21 - Unreleased
 
 ### Added

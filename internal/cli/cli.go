@@ -33,9 +33,11 @@ type globalOptions struct {
 	RunID         string
 	JSON          bool
 	ShowVersion   bool
+	command       string
 	readForbidden bool
+	configSet     bool
+	outputDirSet  bool
 	runIDSet      bool
-	listForbidden bool
 }
 
 type runResult struct {
@@ -99,30 +101,51 @@ func Main(args []string, stdout, stderr io.Writer) int {
 func Run(args []string, stdout, stderr io.Writer, info BuildInfo) int {
 	opts, remaining, err := parseGlobalOptions(args)
 	if err != nil {
-		return writeDispatchError(opts, remaining, stdout, stderr, info, err)
+		return writeDispatchError(opts, stdout, stderr, info, err)
 	}
 	if path, ok := helpRequest(remaining); ok {
 		if err := writeHelp(stdout, path); err != nil {
-			writeLine(stderr, err)
-			return int(model.ExitCodeConfigError)
+			return writeDispatchError(opts, stdout, stderr, info, err)
 		}
 		return 0
 	}
-	if opts.ShowVersion && !isObservationRequest(remaining) {
+	if opts.JSON {
+		var usage string
+		switch opts.command {
+		case "config":
+			usage = configCheckUsage
+		case "parsers":
+			usage = parsersUsage
+		case "runs":
+			usage = runsUsage
+		case "":
+			// Allow the standalone version alias below.
+		default:
+			if !isTopLevelCommand(opts.command) {
+				return writeDispatchError(opts, stdout, stderr, info, fmt.Errorf("unknown command %q", opts.command))
+			}
+		}
+		if usage != "" && (len(remaining) < 2 || helpText[opts.command+" "+remaining[1]] == "") {
+			return writeDispatchError(opts, stdout, stderr, info, errors.New(usage))
+		}
+	}
+	if opts.ShowVersion && !isRunAddressedRead(remaining) {
 		writeVersion(stdout, info, opts.JSON)
 		return 0
 	}
-	if len(remaining) == 0 {
-		writeLine(stderr, "usage: gaori [global options] <version|run|excerpt|summarize|clean|runs|config|rules|parsers|mcp>")
-		return int(model.ExitCodeConfigError)
+	if len(remaining) == 0 || opts.JSON && opts.command == "" {
+		return writeDispatchError(opts, stdout, stderr, info, errors.New("usage: gaori [global options] <version|run|excerpt|summarize|clean|runs|config|rules|parsers|mcp>"))
 	}
 	if remaining[0] == "version" {
 		return versionCommand(opts, remaining[1:], stdout, stderr, info)
 	}
+	if remaining[0] == "parsers" {
+		return parsersCommand(opts, remaining[1:], stdout, stderr, info)
+	}
 
 	repoRoot, err := resolveRepoRoot(opts.RepoRoot)
 	if err != nil {
-		return writeDispatchError(opts, remaining, stdout, stderr, info, err)
+		return writeDispatchError(opts, stdout, stderr, info, err)
 	}
 	opts.RepoRoot = repoRoot
 
@@ -138,16 +161,13 @@ func Run(args []string, stdout, stderr io.Writer, info BuildInfo) int {
 	case "runs":
 		return runsCommand(opts, remaining[1:], stdout, stderr, info)
 	case "config":
-		return configCommand(opts, remaining[1:], stdout, stderr)
+		return configCommand(opts, remaining[1:], stdout, stderr, info)
 	case "rules":
 		return rulesCommand(opts, remaining[1:], stdout, stderr)
-	case "parsers":
-		return parsersCommand(opts, remaining[1:], stdout, stderr)
 	case "mcp":
 		return mcpCommand(opts, remaining[1:], stderr, info)
 	default:
-		writef(stderr, "unknown command %q\n", remaining[0])
-		return int(model.ExitCodeConfigError)
+		return writeDispatchError(opts, stdout, stderr, info, fmt.Errorf("unknown command %q", remaining[0]))
 	}
 }
 
@@ -164,6 +184,7 @@ func parseGlobalOptions(args []string) (globalOptions, []string, error) {
 	if boundary < 0 {
 		boundary = len(args)
 	}
+	commandStart := -1
 	for i := 0; i < boundary; i++ {
 		arg := args[i]
 		name, inlineValue, hasInlineValue, known := parseGlobalOptionToken(arg)
@@ -173,7 +194,11 @@ func parseGlobalOptions(args []string) (globalOptions, []string, error) {
 				continue
 			}
 			remaining = append(remaining, arg)
-			if commandOptionNeedsValue(arg, remaining) && i+1 < boundary {
+			if commandStart < 0 && !strings.HasPrefix(arg, "-") {
+				commandStart = len(remaining) - 1
+				opts.command = arg
+			}
+			if commandStart >= 0 && i+1 < boundary && commandOptionNeedsValue(arg, remaining[commandStart:]) {
 				i++
 				remaining = append(remaining, args[i])
 			}
@@ -210,12 +235,12 @@ func parseGlobalOptions(args []string) (globalOptions, []string, error) {
 			switch name {
 			case "config":
 				opts.ConfigPath = value
-				opts.listForbidden = true
+				opts.configSet = true
 			case "repo":
 				opts.RepoRoot = value
 			case "output-dir":
 				opts.OutputDir = value
-				opts.listForbidden = true
+				opts.outputDirSet = true
 			case "run-id":
 				opts.RunID = value
 				opts.runIDSet = true
@@ -250,18 +275,51 @@ func removedGlobalOptionName(arg string) (string, bool) {
 }
 
 func commandOptionNeedsValue(arg string, remaining []string) bool {
-	if !strings.HasPrefix(arg, "-") || arg == "-" {
+	if len(remaining) == 0 || !strings.HasPrefix(arg, "-") || arg == "-" {
 		return false
 	}
 	trimmed := strings.TrimPrefix(strings.TrimPrefix(arg, "-"), "-")
 	if strings.Contains(trimmed, "=") {
 		return false
 	}
-	switch trimmed {
-	case "tag", "parser", "summary", "failure", "older-than", "file", "reason", "rule", "log", "expect-span", "raw-log", "span", "timeout-sec", "sample", "attempt-id":
-		return true
-	case "scope", "status", "limit":
-		return len(remaining) >= 2 && remaining[0] == "runs" && remaining[1] == "list"
+	switch remaining[0] {
+	case "run":
+		return trimmed == "tag" || trimmed == "parser" || trimmed == "timeout-sec"
+	case "summarize":
+		return trimmed == "tag" || trimmed == "parser"
+	case "excerpt":
+		return trimmed == "summary" || trimmed == "attempt-id"
+	case "clean":
+		return trimmed == "older-than"
+	case "config", "runs", "rules":
+		if len(remaining) < 2 {
+			return false
+		}
+	default:
+		return false
+	}
+	switch remaining[0] + " " + remaining[1] {
+	case "config check":
+		return trimmed == "sample"
+	case "runs show":
+		return trimmed == "attempt-id"
+	case "runs list":
+		return trimmed == "tag" || trimmed == "scope" || trimmed == "status" || trimmed == "limit" || trimmed == "cursor"
+	case "runs stats":
+		return trimmed == "git-revision" || trimmed == "limit"
+	case "runs estimate":
+		return trimmed == "git-revision" || trimmed == "limit" || trimmed == "elapsed-ms"
+	case "rules show":
+		return trimmed == "proposal"
+	case "rules create", "rules update":
+		return trimmed == "file"
+	case "rules delete":
+		return trimmed == "reason"
+	case "rules test":
+		return trimmed == "rule" || trimmed == "log" || trimmed == "expect-span"
+	case "rules propose":
+		return trimmed == "tag" || trimmed == "parser" || trimmed == "raw-log" || trimmed == "span" ||
+			trimmed == "summary" || trimmed == "failure"
 	default:
 		return false
 	}
@@ -989,10 +1047,9 @@ func printRunResult(w io.Writer, result runResult) {
 	}
 }
 
-func excerptFromSummary(opts globalOptions, summaryPath string, operands []string, stdout, stderr io.Writer) int {
+func excerptFromSummary(opts globalOptions, summaryPath string, operands []string, stdout, stderr io.Writer, info BuildInfo) int {
 	if summaryPath == "" || len(operands) != 1 {
-		writeLine(stderr, "usage: gaori excerpt --summary <summary-path> <failure-id>")
-		return int(model.ExitCodeConfigError)
+		return writeObservationFailureCode(opts, stdout, stderr, info, "invalid_arguments", errors.New("usage: gaori excerpt --summary <summary-path> <failure-id>"))
 	}
 	resolved := summaryPath
 	if !filepath.IsAbs(resolved) {
@@ -1000,18 +1057,23 @@ func excerptFromSummary(opts globalOptions, summaryPath string, operands []strin
 	}
 	canonicalSummary, err := filepath.EvalSymlinks(resolved)
 	if err != nil {
-		writeLine(stderr, err)
-		return int(model.ExitCodeConfigError)
+		return writeObservationFailureCode(opts, stdout, stderr, info, "input_unreadable", err)
 	}
-	data, err := os.ReadFile(canonicalSummary)
+	summaryRoot, err := os.OpenRoot(filepath.Dir(canonicalSummary))
 	if err != nil {
-		writeLine(stderr, err)
-		return int(model.ExitCodeConfigError)
+		return writeObservationFailureCode(opts, stdout, stderr, info, "input_unreadable", err)
 	}
-	var summary model.Summary
+	defer func() { _ = summaryRoot.Close() }()
+	data, err := safety.ReadRegularFileBytes(summaryRoot, filepath.Base(canonicalSummary), safety.MaxSummaryBytes)
+	if err != nil {
+		return writeObservationFailureCode(opts, stdout, stderr, info, "input_unreadable", err)
+	}
+	var summary *model.Summary
 	if err := json.Unmarshal(data, &summary); err != nil {
-		writeLine(stderr, err)
-		return int(model.ExitCodeConfigError)
+		return writeObservationFailureCode(opts, stdout, stderr, info, "input_unreadable", err)
+	}
+	if summary == nil {
+		return writeObservationFailureCode(opts, stdout, stderr, info, "input_unreadable", errors.New("summary must be a JSON object"))
 	}
 	failureID := operands[0]
 	for _, failure := range summary.Failures {
@@ -1020,32 +1082,47 @@ func excerptFromSummary(opts globalOptions, summaryPath string, operands []strin
 		}
 		reference := failure.Excerpt
 		if !isSafeExcerptReference(reference) {
-			writef(stderr, "unsafe excerpt reference %q\n", reference)
-			return int(model.ExitCodeArtifactError)
+			return writeObservationFailureCode(opts, stdout, stderr, info, "artifact_integrity_error", fmt.Errorf("unsafe excerpt reference %q", reference))
 		}
-		summaryDir := filepath.Dir(canonicalSummary)
-		excerptsDir := filepath.Join(summaryDir, "excerpts")
-		if err := safety.ValidateExistingPathWithin(summaryDir, excerptsDir); err != nil {
-			writeLine(stderr, err)
-			return int(model.ExitCodeArtifactError)
-		}
-		excerptPath := filepath.Join(summaryDir, filepath.FromSlash(reference))
-		content, err := safety.ReadFileWithinBytes(excerptsDir, excerptPath, safety.MaxExcerptBytes)
+		content, err := readSummaryExcerpt(summaryRoot, strings.TrimPrefix(reference, "excerpts/"))
 		if err != nil {
-			writeLine(stderr, err)
-			return int(model.ExitCodeArtifactError)
+			return writeObservationFailureCode(opts, stdout, stderr, info, "artifact_integrity_error", err)
 		}
 		if opts.JSON {
 			payload := map[string]any{"failure_id": failureID, "excerpt_path": reference, "content": string(content)}
-			encoded, _ := json.Marshal(payload)
-			writeLine(stdout, string(encoded))
-		} else {
-			writeString(stdout, string(content))
+			return writeObservationResult(opts, stdout, stderr, info, excerptObservationSchema, payload, nil)
 		}
+		writeString(stdout, string(content))
 		return 0
 	}
-	writef(stderr, "failure id %q not found in summary\n", failureID)
-	return int(model.ExitCodeConfigError)
+	return writeObservationFailureCode(opts, stdout, stderr, info, "invalid_arguments", fmt.Errorf("failure id %q not found in summary", failureID))
+}
+
+func readSummaryExcerpt(summaryRoot *os.Root, name string) (data []byte, err error) {
+	excerptsRoot, err := summaryRoot.OpenRoot("excerpts")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, excerptsRoot.Close()) }()
+
+	// Normalize legacy absolute symlinks to a relative path. The open through
+	// excerptsRoot enforces containment even if a path changes during resolution.
+	excerptsDir, err := filepath.EvalSymlinks(excerptsRoot.Name())
+	if err != nil {
+		return nil, err
+	}
+	target, err := filepath.EvalSymlinks(filepath.Join(excerptsDir, filepath.FromSlash(name)))
+	if err != nil {
+		return nil, err
+	}
+	relative, err := filepath.Rel(excerptsDir, target)
+	if err != nil {
+		return nil, err
+	}
+	if !filepath.IsLocal(relative) {
+		return nil, fmt.Errorf("excerpt %q escapes the excerpts directory", name)
+	}
+	return safety.ReadRegularFileBytes(excerptsRoot, relative, safety.MaxExcerptBytes)
 }
 
 func isSafeExcerptReference(reference string) bool {
@@ -1063,8 +1140,15 @@ func writeVersion(w io.Writer, info BuildInfo, jsonMode bool) {
 			Name:    info.Name,
 			Version: version,
 			ReadSchemas: []readSchemaEntry{
+				{Command: "config check", Schema: configCheckObservationSchema, Target: "repo", Remote: true, LocalFlags: []string{"--config", "--sample"}},
 				{Command: "excerpt", Schema: excerptObservationSchema, Target: "repo", Remote: true, LocalFlags: []string{"--summary"}, LocalEffects: []string{"lock"}},
+				{Command: "parsers catalog", Schema: parsersCatalogObservationSchema, Target: "none", Remote: true},
+				{Command: "parsers detect", Schema: parsersDetectObservationSchema, Target: "repo", Remote: false},
+				{Command: "parsers list", Schema: parsersListObservationSchema, Target: "none", Remote: true},
+				{Command: "runs estimate", Schema: runsEstimateObservationSchema, Target: "repo", Remote: true, LocalFlags: []string{"--config"}},
+				{Command: "runs list", Schema: runsListObservationSchema, Target: "repo", Remote: true, LocalEffects: []string{"lock"}},
 				{Command: "runs show", Schema: runsShowObservationSchema, Target: "repo", Remote: true, LocalEffects: []string{"lock"}},
+				{Command: "runs stats", Schema: runsStatsObservationSchema, Target: "repo", Remote: true, LocalFlags: []string{"--config"}},
 			},
 			Errors: observationErrorTable[:],
 		})

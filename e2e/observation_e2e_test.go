@@ -2,10 +2,13 @@ package e2e
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -13,6 +16,39 @@ import (
 	"github.com/irootkernel/gaori/internal/model"
 	"github.com/irootkernel/gaori/internal/safety"
 )
+
+func binaryObservationFields(t *testing.T, output []byte, schema string) map[string]json.RawMessage {
+	t.Helper()
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(output, &fields); err != nil {
+		t.Fatalf("decode %s: %v (stdout=%s)", schema, err, output)
+	}
+	count := 4
+	hashInput := fields["data"]
+	if schema == "gaori.runs-list/v1" {
+		count++
+		hashInput = bytes.Join([][]byte{fields["data"], fields["page"]}, []byte("\n"))
+	}
+	var source map[string]json.RawMessage
+	if err := json.Unmarshal(fields["source"], &source); err != nil || len(source) != 1 ||
+		string(source["revision"]) != fmt.Sprintf(`"sha256:%x"`, sha256.Sum256(hashInput)) ||
+		len(fields) != count || string(fields["schema"]) != strconv.Quote(schema) || len(fields["tool_version"]) == 0 ||
+		!bytes.HasPrefix(fields["data"], []byte{'{'}) || (len(fields["page"]) != 0) != (count == 5) {
+		t.Fatalf("invalid %s envelope: %s", schema, output)
+	}
+	return fields
+}
+
+func requireBinaryObservationError(t *testing.T, output []byte, code string) {
+	t.Helper()
+	var fields, body map[string]json.RawMessage
+	if err := json.Unmarshal(output, &fields); err != nil || len(fields) != 3 ||
+		string(fields["schema"]) != `"gaori.error/v1"` || len(fields["tool_version"]) == 0 ||
+		json.Unmarshal(fields["error"], &body) != nil || len(body) != 2 ||
+		string(body["code"]) != strconv.Quote(code) || string(body["retryable"]) != "false" {
+		t.Fatalf("expected typed %s error, got %s", code, output)
+	}
+}
 
 func TestBinaryObservationReads(t *testing.T) {
 	bin := buildBinary(t, projectRoot(t))
@@ -93,8 +129,11 @@ commands:
 	if human := invoke(0, "excerpt", standaloneID, failureID); string(human) != excerpt.Data.Content {
 		t.Fatalf("human excerpt differs: %s", human)
 	}
-	if flat := invoke(0, "--json", "excerpt", "--summary", output.SummaryJSON, failureID); !bytes.Contains(flat, []byte(`"excerpt_path"`)) || bytes.Contains(flat, []byte(`"schema"`)) {
-		t.Fatalf("legacy excerpt envelope changed: %s", flat)
+	legacy := binaryObservationFields(t, invoke(0, "--json", "excerpt", "--summary", output.SummaryJSON, failureID), "gaori.excerpt/v1")
+	var pathExcerpt map[string]string
+	if err := json.Unmarshal(legacy["data"], &pathExcerpt); err != nil || len(pathExcerpt) != 3 ||
+		pathExcerpt["excerpt_path"] == "" || pathExcerpt["failure_id"] != failureID || pathExcerpt["content"] != excerpt.Data.Content {
+		t.Fatalf("invalid summary-addressed excerpt: %s (%v)", legacy["data"], err)
 	}
 	const scopedID = "scoped.slot.unit"
 	invoke(1, "--run-id", "slot", "run", "unit")

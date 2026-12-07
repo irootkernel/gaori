@@ -67,7 +67,7 @@ On AGY, Claude Code, Codex, and ZCode, use the selected CLI binary's `version --
 | `runs stats` | `gaori.runs-stats/v1` | `gaori-command-stats.v1` |
 | `runs estimate` | `gaori.runs-estimate/v1` | `gaori-command-estimate.v1` |
 
-On exit `0`, select the envelope decoder only for the exact admitted top-level `schema` value for the invoked command. Read `data` and preserve its legacy schema. A `schema` key alone does not select the decoder. Decode the corresponding exact flat identifier at the top level with the flat decoder. Fail closed on undeclared, wrong-command, unknown-major, or malformed envelopes.
+On exit `0`, select the envelope decoder only for the exact admitted top-level `schema` value for the invoked command. Read `data` and require its `schema` to equal the legacy identifier in the same command row, `gaori-command-stats.v1` or `gaori-command-estimate.v1`. Require the envelope `tool_version` to match the handshake version. A `schema` key alone does not select the decoder. Decode the corresponding exact flat identifier at the top level with the flat decoder. Fail closed on undeclared, wrong-command, unknown-major, or malformed envelopes.
 
 On nonzero exit for an admitted read, recognize structured stdout errors only at the exact `gaori.error/v1` value. Preserve `error.code`, `error.retryable`, and the actual exit code. Flat failures can have only a stderr diagnostic.
 

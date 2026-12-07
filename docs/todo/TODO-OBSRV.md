@@ -1,12 +1,12 @@
 # OBSRV CLI Observation Profile Dossier
 
 - Roadmap epic: `OBSRV`
-- Owner: Gaori team. The four-host `irootkernel/aquarium` plugin maintainers own the consumer update that gates `OBSRV-006`.
+- Owner: Gaori team. The four-host `irootkernel/aquarium` plugin maintainers own the consumer update required for Stage 2 publication.
 - Sequence: `OBSRV-001 -> OBSRV-002 -> OBSRV-003 -> OBSRV-004 -> OBSRV-005 -> OBSRV-006 -> OBSRV-007`
 - Related epics: completed [`LIVEM`](../roadmap/README.md#livem-live-running-marker-and-attempt-bound-publication) ([`ADR-0024`](../architecture-decision-records/README.md#adr-0024-live-running-marker-and-attempt-bound-atomic-publication)) supplies atomic publication, `attempt_id` and the running marker; [`CTXRF`](TODO-CTXRF.md) adds context refs to the read output
 - Contract: accepted [ADR-0025](../architecture-decision-records/README.md#adr-0025-cli-observation-profile-and-enveloped-read-only-json) and planned [RQOBS requirements](../specs/README.md#rqobs-cli-observation-profile), recorded by `OBSRV-001`.
 
-This dossier owns cross-task delivery guidance. `ADR-0025` and `RQOBS` define the intended behavior. The observation profile is pending implementation.
+This dossier owns cross-task delivery guidance. `ADR-0025` and `RQOBS` define the intended behavior. The CLI cutover has reached source completion. OBSRV-007 owns final traceability and MCP parity closeout.
 
 ## Scope source
 
@@ -63,7 +63,9 @@ The [ADR-0025 listing contract](../architecture-decision-records/README.md#listi
 
 ### Release safety before the cutover
 
-Stage 1 (`OBSRV-001`–`005`) targets `v0.1.21`. The handshake gains two keys, new reads are born enveloped, and existing observation defaults stay byte-compatible. Cursor paging, the bounded default, `--limit 0` rejection, and the list revision become visible in Stage 2 (`OBSRV-006`–`007`), planned for `v0.2.0`. Release authorization is separate from delivery.
+Stage 1 (`OBSRV-001`–`005`) keeps the existing read defaults byte-compatible and ships the dual-read skills with the two-entry handshake. Stage 2 (`OBSRV-006`–`007`) exposes the nine-entry handshake, bounded cursor paging, and the list revision.
+
+On 2026-12-07, Master authorized linear `main` source development for `OBSRV-006` and `OBSRV-007` based on completion of Gaori `OBSRV-005` at `bc7370b` and confirmation of `irootkernel/aquarium` `EPIC-055` at `368bf071b0e92a323700f53edd1604530a1c0d99`. Stage 1 `v0.1.21` must be cut from `bc7370b` or its pre-cutover branch. Publish Stage 2 `v0.2.0` only after Stage 1 and the four-host Aquarium plugin update have both shipped. Each release requires separate authorization.
 
 ### MCP parity
 
@@ -106,11 +108,11 @@ After `LIVEM-003`, implement `RQOBS-005` and `RQOBS-006` with the two read schem
 
 Build the `RQOBS-007` listing engine with scopes, explicit scoped/all validation for `--run-id`, total order, keyset cursors, liveness probes, and the revision digest. Expose only opt-in additions to flat `runs list` and keep its default bytes and the two-entry handshake. Public paging and list revision land in `OBSRV-006`.
 
-For `RQOBS-009`, update `skills/use-gaori/` and `skills/use-gaori-status/` for all four hosts to read both flat and enveloped forms by exact schema value. Use fixtures for both released flat stats and estimate documents, enveloped reads, and an unknown major. The verified skill update is input to the earlier Gaori release required by `OBSRV-006`.
+For `RQOBS-009`, update `skills/use-gaori/` and `skills/use-gaori-status/` for all four hosts to read both flat and enveloped forms by exact schema value. Use fixtures for both released flat stats and estimate documents, enveloped reads, and an unknown major. Stage 1 ships these updated skills before Stage 2 publication.
 
 ### `OBSRV-006`
 
-Move the D2 commands onto the envelope for planned `v0.2.0` with the nine-entry handshake, stdout errors, bounded list paging, and synchronized `skills/use-gaori/`, `skills/use-gaori-status/`, [user interface](../user-interface.md), [integration guide](../integration-guide.md), [architecture](../architecture/README.md), and [root README](../../README.md). The skills keep both decoders after cutover. `OBSRV-006` is blocked until Master confirms the four-host `irootkernel/aquarium` release with dual-read and widened `supported_gaori_version` for `v0.2.0`, and an earlier Gaori release carries the dual-read skills from `OBSRV-005`. The two Gaori changes ship in separate releases.
+The D2 commands use the I4 envelope in source with the nine-entry handshake, typed stdout errors, and bounded list paging. The synchronized `skills/use-gaori/` and `skills/use-gaori-status/` retain both decoders. See the [user interface](../user-interface.md), [integration guide](../integration-guide.md), [architecture](../architecture/README.md), and [root README](../../README.md) for current usage. The roadmap records source completion on the bounded four-stage gate. The release sequence above governs publication.
 
 ### `OBSRV-007`
 
@@ -151,4 +153,4 @@ Complete requirement traceability, the MCP parity regression, documentation and 
 
 ## Acceptance
 
-Each task completes after its roadmap verification passes. The `OBSRV-006` activation conditions are the released four-host Aquarium update confirmed by Master and an earlier Gaori release with the dual-read skills. Epic completion requires implemented `RQOBS` requirements and amendments mapped to named tests in the [requirements-to-test matrix](../requirements-test-matrix.md), synchronized documentation and skills, and passing `make test` and `git diff --check`. Each Gaori release needs its own authorization. At closeout, promote durable content to the specifications, ADRs, architecture, integration guide, and user interface, delete this dossier, and replace the roadmap `Detailed SOT` link with `Canonical Outcomes` links.
+Each task completes after its roadmap verification passes. The consumer-first release sequence applies at publication. Epic completion requires implemented `RQOBS` requirements and amendments mapped to named tests in the [requirements-to-test matrix](../requirements-test-matrix.md), synchronized documentation and skills, and passing `make test` and `git diff --check`. Each Gaori release needs its own authorization. At closeout, promote durable content to the specifications, ADRs, architecture, integration guide, and user interface, delete this dossier, and replace the roadmap `Detailed SOT` link with `Canonical Outcomes` links.

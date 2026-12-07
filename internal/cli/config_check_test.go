@@ -52,7 +52,7 @@ redaction:
 		t.Fatalf("exit=%d stderr=%s", exitCode, stderr.String())
 	}
 	var result configCheckResult
-	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+	if err := json.Unmarshal(requireObservationJSON(t, stdout.Bytes(), "gaori.config-check/v1")["data"], &result); err != nil {
 		t.Fatal(err)
 	}
 	if result.ConfigPath != ".gaori/tester.yaml" || result.SchemaVersion != 2 || result.CommandCount != 2 {
@@ -219,7 +219,7 @@ func TestConfigCheckSampleReportsPerPatternCountsWithoutEchoingContent(t *testin
 		t.Fatalf("exit=%d stderr=%s", exitCode, stderr.String())
 	}
 	var result configCheckResult
-	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+	if err := json.Unmarshal(requireObservationJSON(t, stdout.Bytes(), "gaori.config-check/v1")["data"], &result); err != nil {
 		t.Fatal(err)
 	}
 	if result.RedactionSample == nil {
@@ -275,7 +275,7 @@ redaction:
 		t.Fatalf("exit=%d stderr=%s", exitCode, stderr.String())
 	}
 	var result configCheckResult
-	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+	if err := json.Unmarshal(requireObservationJSON(t, stdout.Bytes(), "gaori.config-check/v1")["data"], &result); err != nil {
 		t.Fatal(err)
 	}
 	patterns := result.RedactionSample.Patterns
@@ -296,7 +296,7 @@ func TestConfigCheckWithoutSampleOmitsRedactionSampleField(t *testing.T) {
 		t.Fatalf("exit=%d stderr=%s", exitCode, stderr.String())
 	}
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(stdout.Bytes(), &fields); err != nil {
+	if err := json.Unmarshal(requireObservationJSON(t, stdout.Bytes(), "gaori.config-check/v1")["data"], &fields); err != nil {
 		t.Fatal(err)
 	}
 	if _, present := fields["redaction_sample"]; present {
@@ -375,7 +375,7 @@ func TestConfigCheckSampleMeasuresCompleteSample(t *testing.T) {
 			}
 		}
 		var result configCheckResult
-		if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+		if err := json.Unmarshal(requireObservationJSON(t, stdout.Bytes(), "gaori.config-check/v1")["data"], &result); err != nil {
 			t.Fatal(err)
 		}
 		got := result.RedactionSample
@@ -414,7 +414,7 @@ func TestConfigCheckSampleMeasuresCompleteSample(t *testing.T) {
 		t.Fatalf("zero patterns: exit=%d stderr=%s", exitCode, stderr.String())
 	}
 	var result configCheckResult
-	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+	if err := json.Unmarshal(requireObservationJSON(t, stdout.Bytes(), "gaori.config-check/v1")["data"], &result); err != nil {
 		t.Fatal(err)
 	}
 	if got := result.RedactionSample; got == nil || got.SampleBytes != len(sample) || len(got.Patterns) != 0 || got.TotalMatches != 0 || got.ReplacedBytes != 0 {

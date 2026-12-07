@@ -65,7 +65,7 @@ type skillReadHandshake struct {
 	ReadSchemas []skillReadDeclaration `json:"read_schemas"`
 }
 
-// decodeSkillFixture exercises the documented routing with real CLI documents.
+// decodeSkillFixture exercises documented routing for real and pre-cutover CLI documents.
 func decodeSkillFixture(command string, format skillReadFormat, handshake skillReadHandshake, stdout []byte, exit int) (string, json.RawMessage, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(stdout, &fields); err != nil || fields == nil {
@@ -104,6 +104,14 @@ func decodeSkillFixture(command string, format skillReadFormat, handshake skillR
 		}
 		if err := json.Unmarshal(fields["source"], &source); err == nil && bytes.HasPrefix(fields["data"], []byte{'{'}) &&
 			source.Revision == artifacts.ObservationRevision(fields["data"], fields["page"]) {
+			if format.flat != "" && format.flat != "Envelope only" {
+				var data struct {
+					Schema string `json:"schema"`
+				}
+				if err := json.Unmarshal(fields["data"], &data); err != nil || data.Schema != format.flat {
+					return "", nil, fmt.Errorf("invalid inner schema for %s", command)
+				}
+			}
 			if command == "runs list" {
 				var page map[string]json.RawMessage
 				var nextCursor *string
@@ -153,10 +161,15 @@ commands:
 		t.Helper()
 		return invokeObservationBinary(t, bin, repo, exit, append([]string{"--json"}, args...)...)
 	}
-	var stage1 skillReadHandshake
-	if err := json.Unmarshal(invoke(0, "version"), &stage1); err != nil || len(stage1.ReadSchemas) != 2 {
-		t.Fatalf("Stage 1 handshake: %+v, %v", stage1, err)
+	var stage2 skillReadHandshake
+	if err := json.Unmarshal(invoke(0, "version"), &stage2); err != nil || len(stage2.ReadSchemas) != 9 {
+		t.Fatalf("cutover handshake: %+v, %v", stage2, err)
 	}
+	stage1 := skillReadHandshake{Version: "v0.1.21", ReadSchemas: []skillReadDeclaration{
+		{Command: "excerpt", Schema: "gaori.excerpt/v1"},
+		{Command: "runs show", Schema: "gaori.runs-show/v1"},
+	}}
+	withoutHandshake := skillReadHandshake{Version: "v0.1.20"}
 	for range 5 {
 		invoke(0, "run", "unit")
 	}
@@ -174,7 +187,7 @@ commands:
 		return payload
 	}
 	show := invoke(0, "runs", "show", nativeID)
-	showData := assertDecode("runs show", "envelope", stage1, show, 0)
+	showData := assertDecode("runs show", "envelope", stage2, show, 0)
 	var observed struct {
 		AttemptID string `json:"attempt_id"`
 		Failures  []struct {
@@ -186,14 +199,14 @@ commands:
 	}
 	failureID := observed.Failures[0].ID
 	runExcerpt := invoke(0, "excerpt", "--attempt-id", observed.AttemptID, nativeID, failureID)
-	if data := assertDecode("excerpt (run-addressed)", "envelope", stage1, runExcerpt, 0); !bytes.Contains(data, []byte(`"digest_status":"verified"`)) {
+	if data := assertDecode("excerpt (run-addressed)", "envelope", stage2, runExcerpt, 0); !bytes.Contains(data, []byte(`"digest_status":"verified"`)) {
 		t.Fatalf("run-addressed excerpt: %s", data)
 	}
 	badRun := invoke(2, "runs", "show", "invalid")
-	if data := assertDecode("runs show", "error", stage1, badRun, 2); string(data) != `{"code":"invalid_arguments","retryable":false}` {
+	if data := assertDecode("runs show", "error", stage2, badRun, 2); string(data) != `{"code":"invalid_arguments","retryable":false}` {
 		t.Fatalf("typed error: %s", data)
 	}
-	flat := map[string][]byte{
+	enveloped := map[string][]byte{
 		"config check":      invoke(0, "config", "check"),
 		"runs list":         invoke(0, "runs", "list"),
 		"excerpt --summary": invoke(0, "excerpt", "--summary", failed.SummaryJSON, failureID),
@@ -203,27 +216,46 @@ commands:
 		"runs stats":        invoke(0, "runs", "stats", "unit"),
 		"runs estimate":     invoke(0, "runs", "estimate", "unit", "--elapsed-ms", "1"),
 	}
-	var stats insights.CommandStats
-	var estimate insights.Estimate
-	if err := json.Unmarshal(flat["runs stats"], &stats); err != nil || stats.Schema != "gaori-command-stats.v1" || stats.ObservedTerminalCount != 5 {
-		t.Fatalf("real flat stats: %+v, %v", stats, err)
-	}
-	if err := json.Unmarshal(flat["runs estimate"], &estimate); err != nil || estimate.Schema != "gaori-command-estimate.v1" || estimate.SuccessfulSampleCount != 5 || estimate.Availability != insights.Available {
-		t.Fatalf("real flat estimate: %+v, %v", estimate, err)
+	flat := map[string][]byte{
+		"config check":      []byte(`{"config_path":".gaori/tester.yaml","schema_version":2,"command_count":0,"rule_count":0,"active_rule_count":0,"disabled_rule_count":0,"commands":[]}`),
+		"runs list":         []byte(`{"runs":[],"skipped_runs":0}`),
+		"excerpt --summary": []byte(`{"content":"fixture failure","excerpt_path":"excerpts/F001.log","failure_id":"F001"}`),
+		"parsers list":      []byte(`{"parsers":["generic"]}`),
+		"parsers detect":    []byte(`{"parsers":[{"parser":"generic","failures":0,"indicates":false}],"recognized":0,"scanned_bytes":5,"total_bytes":5,"truncated":false}`),
+		"parsers catalog":   []byte(`{"schema_version":"gaori-parser-catalog.v1","parsers":[]}`),
+		"runs stats":        []byte(`{"schema":"gaori-command-stats.v1","command_id":"unit","observed_terminal_count":0,"availability":"no_matching_samples"}`),
+		"runs estimate":     []byte(`{"schema":"gaori-command-estimate.v1","command_id":"unit","elapsed_ms":1,"successful_sample_count":0,"availability":"insufficient_samples"}`),
 	}
 	for command, output := range flat {
-		assertDecode(command, "flat", stage1, output, 0)
-	}
-	// OBSRV-006 adds seven declarations. The excerpt declaration already
-	// exists, but its legacy summary-addressed form also gains an envelope.
-	stage2 := skillReadHandshake{Version: "v0.2.0", ReadSchemas: append([]skillReadDeclaration{}, stage1.ReadSchemas...)}
-	for command := range flat {
-		if command != "excerpt --summary" {
-			stage2.ReadSchemas = append(stage2.ReadSchemas, skillReadDeclaration{Command: command, Schema: formats[command].envelope})
+		for _, handshake := range []skillReadHandshake{stage1, withoutHandshake} {
+			got := assertDecode(command, "flat", handshake, output, 0)
+			if !bytes.Equal(got, output) {
+				t.Errorf("%s changed legacy payload: %s", command, got)
+			}
 		}
 	}
-	if len(stage2.ReadSchemas) != 9 {
-		t.Fatalf("cutover declarations: %+v", stage2.ReadSchemas)
+	for command, output := range enveloped {
+		enveloped[command] = assertDecode(command, "envelope", stage2, output, 0)
+	}
+	for command, expected := range map[string]string{
+		"config check":      `"schema_version":2`,
+		"parsers catalog":   `"schema_version":"gaori-parser-catalog.v1"`,
+		"excerpt --summary": `"excerpt_path":"excerpts/`,
+		"runs list":         `"runs":[`,
+		"parsers list":      `"parsers":[`,
+		"parsers detect":    `"truncated":false`,
+	} {
+		if !bytes.Contains(enveloped[command], []byte(expected)) {
+			t.Errorf("%s data did not contain %s: %s", command, expected, enveloped[command])
+		}
+	}
+	var stats insights.CommandStats
+	var estimate insights.Estimate
+	if err := json.Unmarshal(enveloped["runs stats"], &stats); err != nil || stats.Schema != "gaori-command-stats.v1" || stats.ObservedTerminalCount != 5 {
+		t.Fatalf("real enveloped stats: %+v, %v", stats, err)
+	}
+	if err := json.Unmarshal(enveloped["runs estimate"], &estimate); err != nil || estimate.Schema != "gaori-command-estimate.v1" || estimate.SuccessfulSampleCount != 5 || estimate.Availability != insights.Available {
+		t.Fatalf("real enveloped estimate: %+v, %v", estimate, err)
 	}
 	wrap := func(schema string, data, page json.RawMessage) []byte {
 		t.Helper()
@@ -238,18 +270,6 @@ commands:
 		}
 		return output
 	}
-	flat["runs list"] = invoke(0, "runs", "list", "--scope", "standalone")
-	for command, output := range flat {
-		var page json.RawMessage
-		if command == "runs list" {
-			page = json.RawMessage(`{"next_cursor":null}`)
-		}
-		payload := bytes.TrimSpace(output)
-		got := assertDecode(command, "envelope", stage2, wrap(formats[command].envelope, payload, page), 0)
-		if !bytes.Equal(got, payload) {
-			t.Errorf("%s altered the flat payload inside data", command)
-		}
-	}
 	for _, tc := range []struct {
 		command   string
 		handshake skillReadHandshake
@@ -257,16 +277,16 @@ commands:
 	}{
 		{"runs stats", stage2, wrap("gaori.runs-stats/v2", bytes.TrimSpace(flat["runs stats"]), nil)},
 		{"runs stats", stage2, wrap("gaori.runs-estimate/v1", bytes.TrimSpace(flat["runs stats"]), nil)},
+		{"runs stats", stage2, wrap("gaori.runs-stats/v1", flat["runs estimate"], nil)},
 		{"runs stats", stage2, []byte(`{"schema":"gaori.runs-stats/v1","tool_version":"v0.2.0","data":null}`)},
 		{"runs stats", skillReadHandshake{Version: stage2.Version, ReadSchemas: stage1.ReadSchemas}, wrap("gaori.runs-stats/v1", bytes.TrimSpace(flat["runs stats"]), nil)},
 		{"runs list", stage2, wrap("gaori.runs-list/v1", bytes.TrimSpace(flat["runs list"]), json.RawMessage(`{"next_cursor":false}`))},
-		{"runs show", skillReadHandshake{Version: stage1.Version}, show},
-		{"runs show", stage1, showData},
+		{"runs show", skillReadHandshake{Version: stage2.Version}, show},
+		{"runs show", stage2, showData},
 		{"excerpt (run-addressed)", stage1, flat["excerpt --summary"]},
 	} {
 		if _, _, err := decodeSkillFixture(tc.command, formats[tc.command], tc.handshake, tc.output, 0); err == nil {
 			t.Errorf("%s accepted invalid response %s", tc.command, tc.output)
 		}
 	}
-	assertDecode("runs estimate", "flat", skillReadHandshake{Version: "v0.1.20"}, flat["runs estimate"], 0)
 }

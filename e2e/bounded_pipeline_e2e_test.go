@@ -38,7 +38,7 @@ func writeBoundedPipelineConfig(t *testing.T, repo, command string) {
 	}
 }
 
-func boundedPipelineJSON[T any](t *testing.T, bin, repo string, args ...string) T {
+func boundedPipelineJSON[T any](t *testing.T, bin, repo, schema string, args ...string) T {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -47,6 +47,9 @@ func boundedPipelineJSON[T any](t *testing.T, bin, repo string, args ...string) 
 	data, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v: %v: %s", args, err, data)
+	}
+	if schema != "" {
+		data = binaryObservationFields(t, data, schema)["data"]
 	}
 	var result T
 	if err := json.Unmarshal(data, &result); err != nil {
@@ -136,16 +139,16 @@ func TestBinaryBoundedPipelineLayoutsAndConsumers(t *testing.T) {
 				}
 				excerpt := boundedPipelineJSON[struct {
 					Content string `json:"content"`
-				}](t, bin, repo, "excerpt", "--summary", result.SummaryJSON, "F001")
+				}](t, bin, repo, "gaori.excerpt/v1", "excerpt", "--summary", result.SummaryJSON, "F001")
 				if !strings.Contains(excerpt.Content, "token=<redacted>") || strings.Contains(excerpt.Content, "token=secret") {
 					t.Fatalf("consumer redaction: %q", excerpt.Content)
 				}
-				proposal := boundedPipelineJSON[model.RuleProposal](t, bin, repo, "rules", "propose", "--summary", result.SummaryJSON, "--failure", "F001")
+				proposal := boundedPipelineJSON[model.RuleProposal](t, bin, repo, "", "rules", "propose", "--summary", result.SummaryJSON, "--failure", "F001")
 				if proposal.Rule.Provenance.SourceLogSHA256 != summary.RawLogSHA256 || proposal.Rule.Provenance.SourceSpan != summary.Failures[0].RawSpan || proposal.Rule.Provenance.SourceCommand != summary.CommandID {
 					t.Fatalf("proposal provenance: %+v", proposal.Rule.Provenance)
 				}
 			}
-			listed := boundedPipelineJSON[artifacts.ListResult](t, bin, repo, "runs", "list")
+			listed := boundedPipelineJSON[artifacts.ListResult](t, bin, repo, "gaori.runs-list/v1", "runs", "list")
 			wantCount := 0
 			if layout == "standalone" {
 				wantCount = 3
@@ -155,14 +158,14 @@ func TestBinaryBoundedPipelineLayoutsAndConsumers(t *testing.T) {
 			}
 			if layout == "standalone" {
 				assertDistinctBinaryRunDirectories(t, repo, results)
-				stats := boundedPipelineJSON[insights.CommandStats](t, bin, repo, "runs", "stats", "unit")
+				stats := boundedPipelineJSON[insights.CommandStats](t, bin, repo, "gaori.runs-stats/v1", "runs", "stats", "unit")
 				if stats.ObservedTerminalCount != 1 || stats.Outcomes["failed"].Count != 1 || stats.DegradedFailureEvidenceRuns != 0 {
 					t.Fatalf("historical stats changed: %+v", stats)
 				}
 				// Cleanup deliberately retains runs stamped in its current second.
 				time.Sleep(time.Until(time.Now().Truncate(time.Second).Add(time.Second)))
 			}
-			cleaned := boundedPipelineJSON[artifacts.CleanupResult](t, bin, repo, "clean", "--all")
+			cleaned := boundedPipelineJSON[artifacts.CleanupResult](t, bin, repo, "", "clean", "--all")
 			if cleaned.SelectedRuns != wantCount || cleaned.RemovedRuns != wantCount {
 				t.Fatalf("cleanup=%+v", cleaned)
 			}

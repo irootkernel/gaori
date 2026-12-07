@@ -35,7 +35,7 @@ func TestBinaryParserDiscoveryIsReadOnly(t *testing.T) {
 	var listed struct {
 		Parsers []string `json:"parsers"`
 	}
-	if err := json.Unmarshal(listOutput, &listed); err != nil {
+	if err := json.Unmarshal(binaryObservationFields(t, listOutput, "gaori.parsers-list/v1")["data"], &listed); err != nil {
 		t.Fatalf("decode parsers list: %v output=%s", err, listOutput)
 	}
 	if len(listed.Parsers) == 0 || listed.Parsers[0] != "bun-test" {
@@ -59,7 +59,7 @@ func TestBinaryParserDiscoveryIsReadOnly(t *testing.T) {
 		Truncated    bool        `json:"truncated"`
 	}
 	var detected detection
-	if err := json.Unmarshal(detectOutput, &detected); err != nil {
+	if err := json.Unmarshal(binaryObservationFields(t, detectOutput, "gaori.parsers-detect/v1")["data"], &detected); err != nil {
 		t.Fatalf("decode parsers detect: %v output=%s", err, detectOutput)
 	}
 	if detected.Recognized != 1 || detected.Truncated {
@@ -90,7 +90,7 @@ func TestBinaryParserDiscoveryIsReadOnly(t *testing.T) {
 		t.Fatalf("parsers detect failed: %v output=%s", err, largeOutput)
 	}
 	var complete detection
-	if err := json.Unmarshal(largeOutput, &complete); err != nil {
+	if err := json.Unmarshal(binaryObservationFields(t, largeOutput, "gaori.parsers-detect/v1")["data"], &complete); err != nil {
 		t.Fatalf("decode parsers detect: %v output=%s", err, largeOutput)
 	}
 	if complete.Truncated || complete.ScannedBytes != len(large) || complete.TotalBytes != len(large) {
@@ -132,7 +132,7 @@ func TestBinaryParserCatalogContract(t *testing.T) {
 		SchemaVersion string                       `json:"schema_version"`
 		Parsers       []extract.ParserCatalogEntry `json:"parsers"`
 	}
-	if err := json.Unmarshal(catalogOutput, &catalog); err != nil {
+	if err := json.Unmarshal(binaryObservationFields(t, catalogOutput, "gaori.parsers-catalog/v1")["data"], &catalog); err != nil {
 		t.Fatalf("decode parsers catalog: %v output=%s", err, catalogOutput)
 	}
 	if catalog.SchemaVersion != "gaori-parser-catalog.v1" {

@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -17,106 +16,78 @@ import (
 )
 
 const runsUsage = "usage: gaori runs <list|show|stats|estimate>"
-const runsListOptionsUsage = " [--scope standalone|scoped|all] [--run-id <id>] [--include-running] [--tag <tag> ...] [--status <status>] [--limit <count>]"
+const runsListOptionsUsage = " [--scope standalone|scoped|all] [--run-id <id>] [--include-running] [--tag <tag> ...] [--status <status>] [--limit <1..50>] [--cursor <token>]"
 const runsListUsage = "usage: gaori runs list" + runsListOptionsUsage
 const runsStatsUsage = "usage: gaori runs stats <command-id> [--git-revision <full-object-id>] [--include-dirty] [--limit <1..50>]"
 const runsEstimateUsage = "usage: gaori runs estimate <command-id> --elapsed-ms <1..86400000> [--git-revision <full-object-id>] [--include-dirty] [--limit <1..50>]"
 
+const (
+	runsListObservationSchema     = "gaori.runs-list/v1"
+	runsStatsObservationSchema    = "gaori.runs-stats/v1"
+	runsEstimateObservationSchema = "gaori.runs-estimate/v1"
+)
+
 type runsListResult struct {
-	Runs        []artifacts.RunListing `json:"runs"`
-	SkippedRuns int                    `json:"skipped_runs"`
+	Runs        []observedRunsListRow `json:"runs"`
+	SkippedRuns int                   `json:"skipped_runs"`
 }
 
 func runsCommand(opts globalOptions, args []string, stdout, stderr io.Writer, info BuildInfo) int {
 	if len(args) == 0 {
-		writeLine(stderr, runsUsage)
-		return int(model.ExitCodeConfigError)
+		return writeObservationFailureCode(opts, stdout, stderr, info, "invalid_arguments", errors.New(runsUsage))
 	}
 	switch args[0] {
 	case "list":
-		return runsListCommand(opts, args[1:], stdout, stderr)
+		return runsListCommand(opts, args[1:], stdout, stderr, info)
 	case "show":
 		return runsShowCommand(opts, args[1:], stdout, stderr, info)
 	case "stats":
-		return runsStatsCommand(opts, args[1:], stdout, stderr)
+		return runsStatsCommand(opts, args[1:], stdout, stderr, info)
 	case "estimate":
-		return runsEstimateCommand(opts, args[1:], stdout, stderr)
+		return runsEstimateCommand(opts, args[1:], stdout, stderr, info)
 	default:
-		writeLine(stderr, runsUsage)
-		return int(model.ExitCodeConfigError)
+		return writeObservationFailureCode(opts, stdout, stderr, info, "invalid_arguments", errors.New(runsUsage))
 	}
 }
 
-func runsListCommand(opts globalOptions, args []string, stdout, stderr io.Writer) int {
-	if opts.listForbidden || opts.OutputDir != "" || opts.ConfigPath != "" {
-		writeLine(stderr, "runs list does not support --config or --output-dir")
-		return int(model.ExitCodeConfigError)
+func runsListCommand(opts globalOptions, args []string, stdout, stderr io.Writer, info BuildInfo) int {
+	if opts.configSet || opts.outputDirSet || opts.OutputDir != "" || opts.ConfigPath != "" {
+		return writeObservationFailureCode(opts, stdout, stderr, info, "invalid_arguments", errors.New("runs list does not support --config or --output-dir"))
 	}
 
 	fs := flag.NewFlagSet("runs list", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var tags stringList
-	var scope, status string
+	var scope, status, cursor string
 	var includeRunning bool
 	var limit int
 	fs.StringVar(&scope, "scope", "standalone", "standalone, scoped, or all")
 	fs.BoolVar(&includeRunning, "include-running", false, "include non-terminal observation markers")
 	fs.Var(&tags, "tag", "tag (repeatable)")
 	fs.StringVar(&status, "status", "", "status")
-	fs.IntVar(&limit, "limit", 0, "maximum runs to report")
+	fs.IntVar(&limit, "limit", artifacts.DefaultListPageLimit, "maximum runs to report")
+	fs.StringVar(&cursor, "cursor", "", "continue after this cursor")
 	if err := fs.Parse(args); err != nil {
-		writeLine(stderr, err)
-		return int(model.ExitCodeConfigError)
+		return writeObservationFailureCode(opts, stdout, stderr, info, "invalid_arguments", err)
 	}
 	if len(fs.Args()) != 0 {
-		writeLine(stderr, runsListUsage)
-		return int(model.ExitCodeConfigError)
+		return writeObservationFailureCode(opts, stdout, stderr, info, "invalid_arguments", errors.New(runsListUsage))
 	}
 	query := artifacts.ListSelectors{Tags: tags, Status: model.RunStatus(status), IncludeRunning: includeRunning}
 	if opts.runIDSet || opts.RunID != "" {
 		query.RunID = &opts.RunID
 	}
-	optIn := query.RunID != nil
+	var after *string
 	fs.Visit(func(value *flag.Flag) {
 		switch value.Name {
 		case "scope":
 			selected := artifacts.ListScope(scope)
 			query.Scope = &selected
-			optIn = true
-		case "include-running":
-			optIn = true
+		case "cursor":
+			after = &cursor
 		}
 	})
-	if optIn {
-		return observedRunsList(opts, query, limit, stdout, stderr)
-	}
-
-	selectors, err := parseRunsListSelectors(tags, status, limit)
-	if err != nil {
-		writeLine(stderr, err)
-		return model.ExitCodeFor(err)
-	}
-
-	listed, err := artifacts.ListStandalone(opts.RepoRoot)
-	if err != nil {
-		writeLine(stderr, err)
-		return model.ExitCodeFor(err)
-	}
-	result := runsListResult{Runs: selectors.apply(listed.Runs), SkippedRuns: listed.SkippedRuns}
-
-	if opts.JSON {
-		return writeRunsJSON(result, stdout, stderr)
-	}
-	if len(result.Runs) == 0 {
-		writeLine(stdout, "No completed standalone runs matched")
-	}
-	for _, run := range result.Runs {
-		writef(stdout, "%s\t%s\ttags=%s\tstatus=%s\texit=%d\textractor=%s\tfailures=%d\n",
-			run.RunDir, run.CommandID, strings.Join(run.Tags, ","), run.Status, run.ExitCode, run.ExtractorStatus, run.FailureCount)
-		writef(stdout, "  summary: %s\n", run.SummaryMarkdown)
-	}
-	writef(stdout, "Runs: %d (skipped=%d)\n", len(result.Runs), result.SkippedRuns)
-	return 0
+	return observedRunsList(opts, query, &limit, after, stdout, stderr, info)
 }
 
 type observedRunsListRow struct {
@@ -137,32 +108,28 @@ type observedRunsListRow struct {
 	Liveness        *string                `json:"liveness"`
 	AttemptID       string                 `json:"attempt_id,omitempty"`
 	StartedAt       *time.Time             `json:"started_at,omitempty"`
+	GitRevision     string                 `json:"git_revision,omitempty"`
+	GitDirty        *bool                  `json:"git_dirty,omitempty"`
 }
 
-func observedRunsList(opts globalOptions, selectors artifacts.ListSelectors, limit int, stdout, stderr io.Writer) int {
-	if limit < 0 {
-		writeLine(stderr, "--limit must not be negative")
-		return int(model.ExitCodeConfigError)
+func observedRunsList(opts globalOptions, selectors artifacts.ListSelectors, limit *int, cursor *string, stdout, stderr io.Writer, info BuildInfo) int {
+	if err := artifacts.ValidateListPage(selectors, limit, cursor); err != nil {
+		return writeObservationFailure(opts, stdout, stderr, info, err)
 	}
-	listed, err := artifacts.ListRuns(opts.RepoRoot, selectors)
+	snapshot, err := artifacts.ListRuns(opts.RepoRoot, selectors)
 	if err != nil {
-		writeLine(stderr, err)
-		if errors.Is(err, artifacts.ObservationInvalidArguments) {
-			return int(model.ExitCodeConfigError)
-		}
-		return int(model.ExitCodeArtifactError)
+		return writeObservationFailure(opts, stdout, stderr, info, err)
 	}
-	if limit > 0 && limit < len(listed.Runs) {
-		listed.Runs = listed.Runs[:limit]
+	listed, err := snapshot.Page(limit, cursor)
+	if err != nil {
+		return writeObservationFailure(opts, stdout, stderr, info, err)
 	}
 	if opts.JSON {
-		result := struct {
-			Runs        []observedRunsListRow `json:"runs"`
-			SkippedRuns int                   `json:"skipped_runs"`
-		}{Runs: make([]observedRunsListRow, 0, len(listed.Runs)), SkippedRuns: listed.SkippedRuns}
+		result := runsListResult{Runs: make([]observedRunsListRow, 0, len(listed.Runs)), SkippedRuns: listed.SkippedRuns}
 		for _, run := range listed.Runs {
 			row := observedRunsListRow{RunDir: run.RunDir, CommandID: run.CommandID, Tags: run.Tags,
-				Scope: run.Scope, RunID: run.RunID, NativeID: run.NativeID, AttemptID: run.AttemptID, StartedAt: run.StartedAt}
+				Scope: run.Scope, RunID: run.RunID, NativeID: run.NativeID, AttemptID: run.AttemptID, StartedAt: run.StartedAt,
+				GitRevision: run.GitRevision, GitDirty: run.GitDirty}
 			if terminal := run.Terminal; terminal != nil {
 				row.Status, row.ExitCode, row.ExtractorStatus = &terminal.Status, &terminal.ExitCode, &terminal.ExtractorStatus
 				row.FailureCount, row.UpdatedAt = &terminal.FailureCount, &terminal.UpdatedAt
@@ -172,7 +139,7 @@ func observedRunsList(opts globalOptions, selectors artifacts.ListSelectors, lim
 			}
 			result.Runs = append(result.Runs, row)
 		}
-		return writeRunsJSON(result, stdout, stderr)
+		return writeObservationResult(opts, stdout, stderr, info, runsListObservationSchema, result, &observationPage{NextCursor: listed.NextCursor})
 	}
 	if len(listed.Runs) == 0 {
 		writeLine(stdout, "No runs matched")
@@ -187,6 +154,9 @@ func observedRunsList(opts globalOptions, selectors artifacts.ListSelectors, lim
 		}
 	}
 	writef(stdout, "Runs: %d (skipped=%d)\n", len(listed.Runs), listed.SkippedRuns)
+	if listed.NextCursor != nil {
+		writef(stdout, "More runs available. Continue with --cursor %s\n", *listed.NextCursor)
+	}
 	return 0
 }
 
@@ -230,63 +200,54 @@ func parseRunsInsightOptions(command string, args []string) (runsInsightOptions,
 	return opts, nil
 }
 
-func loadRunsInsightStats(global globalOptions, command string, args []string) (insights.CommandStats, runsInsightOptions, error) {
-	if global.OutputDir != "" || global.RunID != "" {
-		return insights.CommandStats{}, runsInsightOptions{}, model.NewGaoriError(model.ExitCodeConfigError, "validate insights options", fmt.Errorf("runs %s supports only the --repo, --config, and --json global options", command))
+func loadRunsInsightStats(global globalOptions, command string, args []string) (insights.CommandStats, runsInsightOptions, string, error) {
+	if global.outputDirSet || global.runIDSet || global.OutputDir != "" || global.RunID != "" {
+		return insights.CommandStats{}, runsInsightOptions{}, "invalid_arguments", fmt.Errorf("runs %s supports only the --repo, --config, and --json global options", command)
 	}
 	opts, err := parseRunsInsightOptions(command, args)
 	if err != nil {
-		return insights.CommandStats{}, runsInsightOptions{}, model.NewGaoriError(model.ExitCodeConfigError, "validate insights options", err)
+		return insights.CommandStats{}, runsInsightOptions{}, "invalid_arguments", err
 	}
 	cfg, _, err := config.Load(global.RepoRoot, global.ConfigPath, false)
 	if err != nil {
-		return insights.CommandStats{}, runsInsightOptions{}, err
+		return insights.CommandStats{}, runsInsightOptions{}, configLoadObservationCode(global.ConfigPath, err), err
 	}
 	if _, ok := cfg.Commands[opts.commandID]; !ok {
-		return insights.CommandStats{}, runsInsightOptions{}, model.NewGaoriError(model.ExitCodeConfigError, "validate insights command", fmt.Errorf("command %q is not configured", opts.commandID))
+		return insights.CommandStats{}, runsInsightOptions{}, "invalid_arguments", fmt.Errorf("command %q is not configured", opts.commandID)
 	}
 	selector, err := insights.NewSelector(opts.gitRevision, opts.includeDirty)
 	if err != nil {
-		return insights.CommandStats{}, runsInsightOptions{}, err
+		return insights.CommandStats{}, runsInsightOptions{}, "invalid_arguments", err
 	}
 	stats, err := insights.LoadCommandStats(global.RepoRoot, opts.commandID, selector, opts.limit)
-	return stats, opts, err
+	if err != nil {
+		return insights.CommandStats{}, runsInsightOptions{}, observationCodeForExit(err, "invalid_arguments"), err
+	}
+	return stats, opts, "", nil
 }
 
-func runsStatsCommand(opts globalOptions, args []string, stdout, stderr io.Writer) int {
-	stats, _, err := loadRunsInsightStats(opts, "stats", args)
+func runsStatsCommand(opts globalOptions, args []string, stdout, stderr io.Writer, info BuildInfo) int {
+	stats, _, code, err := loadRunsInsightStats(opts, "stats", args)
 	if err != nil {
-		writeLine(stderr, err)
-		return model.ExitCodeFor(err)
+		return writeObservationFailureCode(opts, stdout, stderr, info, code, err)
 	}
 	if opts.JSON {
-		return writeRunsJSON(stats, stdout, stderr)
+		return writeObservationResult(opts, stdout, stderr, info, runsStatsObservationSchema, stats, nil)
 	}
 	writeCommandStats(stdout, stats)
 	return 0
 }
 
-func runsEstimateCommand(opts globalOptions, args []string, stdout, stderr io.Writer) int {
-	stats, parsed, err := loadRunsInsightStats(opts, "estimate", args)
+func runsEstimateCommand(opts globalOptions, args []string, stdout, stderr io.Writer, info BuildInfo) int {
+	stats, parsed, code, err := loadRunsInsightStats(opts, "estimate", args)
 	if err != nil {
-		writeLine(stderr, err)
-		return model.ExitCodeFor(err)
+		return writeObservationFailureCode(opts, stdout, stderr, info, code, err)
 	}
 	estimate := insights.EstimateCommand(stats, parsed.elapsedMS)
 	if opts.JSON {
-		return writeRunsJSON(estimate, stdout, stderr)
+		return writeObservationResult(opts, stdout, stderr, info, runsEstimateObservationSchema, estimate, nil)
 	}
 	writeCommandEstimate(stdout, estimate)
-	return 0
-}
-
-func writeRunsJSON(value any, stdout, stderr io.Writer) int {
-	data, err := json.Marshal(value)
-	if err != nil {
-		writeLine(stderr, err)
-		return int(model.ExitCodeArtifactError)
-	}
-	writeLine(stdout, string(data))
 	return 0
 }
 

@@ -5,6 +5,8 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -26,6 +28,25 @@ func TestVersionHumanOutput(t *testing.T) {
 	}
 }
 
+func TestVersionShortcutWithProtectedCommands(t *testing.T) {
+	repo := t.TempDir()
+	writeRunsInsightConfig(t, repo)
+	writeRunsListStatus(t, repo, "20260801T000000", "unit", []string{"unit"}, "passed", 0)
+	for _, args := range [][]string{{"run", "unit", "--version"}, {"clean", "--all", "--version"}} {
+		exit, stdout, stderr := runMain(t, append([]string{"--repo", repo}, args...)...)
+		if exit != 0 || stdout != "gaori v0.1.20\n" || stderr != "" {
+			t.Fatalf("%v exit=%d stdout=%q stderr=%q", args, exit, stdout, stderr)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(repo, "must-not-run")); !os.IsNotExist(err) {
+		t.Fatalf("version shortcut executed configured command: %v", err)
+	}
+	entries, err := os.ReadDir(filepath.Join(repo, ".gaori", "runs", "standalone"))
+	if err != nil || len(entries) != 1 || entries[0].Name() != "20260801T000000" {
+		t.Fatalf("version shortcut mutated evidence: %v (%v)", entries, err)
+	}
+}
+
 func TestVersionJSONOutput(t *testing.T) {
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
@@ -41,18 +62,36 @@ func TestVersionJSONOutput(t *testing.T) {
 		t.Fatalf("unexpected version handshake: %s", &stdout)
 	}
 	var schemas []json.RawMessage
-	if err := json.Unmarshal(payload["read_schemas"], &schemas); err != nil || len(schemas) != 2 {
+	wantSchemas := []struct {
+		command, schema, target string
+		remote                  bool
+		flags, effects          string
+	}{
+		{"config check", "gaori.config-check/v1", "repo", true, `["--config","--sample"]`, ""},
+		{"excerpt", "gaori.excerpt/v1", "repo", true, `["--summary"]`, `["lock"]`},
+		{"parsers catalog", "gaori.parsers-catalog/v1", "none", true, "", ""},
+		{"parsers detect", "gaori.parsers-detect/v1", "repo", false, "", ""},
+		{"parsers list", "gaori.parsers-list/v1", "none", true, "", ""},
+		{"runs estimate", "gaori.runs-estimate/v1", "repo", true, `["--config"]`, ""},
+		{"runs list", "gaori.runs-list/v1", "repo", true, "", `["lock"]`},
+		{"runs show", "gaori.runs-show/v1", "repo", true, "", `["lock"]`},
+		{"runs stats", "gaori.runs-stats/v1", "repo", true, `["--config"]`, ""},
+	}
+	if err := json.Unmarshal(payload["read_schemas"], &schemas); err != nil || len(schemas) != len(wantSchemas) {
 		t.Fatalf("unexpected read_schemas: %s (%v)", payload["read_schemas"], err)
 	}
-	for i, expected := range []struct{ command, schema string }{{"excerpt", "gaori.excerpt/v1"}, {"runs show", "gaori.runs-show/v1"}} {
-		keys := []string{"command", "schema", "target", "remote", "local_effects"}
-		if i == 0 {
+	for i, expected := range wantSchemas {
+		keys := []string{"command", "schema", "target", "remote"}
+		if expected.flags != "" {
 			keys = append(keys, "local_flags")
+		}
+		if expected.effects != "" {
+			keys = append(keys, "local_effects")
 		}
 		fields := requireJSONFields(t, schemas[i], keys...)
 		if string(fields["command"]) != strconv.Quote(expected.command) || string(fields["schema"]) != strconv.Quote(expected.schema) ||
-			string(fields["target"]) != `"repo"` || string(fields["remote"]) != `true` || string(fields["local_effects"]) != `["lock"]` ||
-			i == 0 && string(fields["local_flags"]) != `["--summary"]` {
+			string(fields["target"]) != strconv.Quote(expected.target) || string(fields["remote"]) != strconv.FormatBool(expected.remote) ||
+			string(fields["local_flags"]) != expected.flags || string(fields["local_effects"]) != expected.effects {
 			t.Fatalf("unexpected read declaration: %s", schemas[i])
 		}
 	}

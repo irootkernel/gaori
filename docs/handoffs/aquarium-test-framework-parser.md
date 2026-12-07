@@ -58,7 +58,7 @@ A successful catalog invocation requires `--json`. The canonical form is:
 gaori --json parsers catalog
 ```
 
-It returns exit code `0` and this minimum public JSON shape:
+The pre-cutover catalog returned exit code `0` and the flat shape below. In the [current CLI contract](../user-interface.md#parser-discovery-notes), `gaori.parsers-catalog/v1` places those fields inside `data`, with the same `schema_version` value.
 
 ```json
 {

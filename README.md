@@ -65,7 +65,7 @@ Projects that pin a local Gaori toolchain can install the versioned binary at `~
 VERSION=0.1.20 make install-toolchain
 ```
 
-`gaori version` and `gaori --version` print `gaori v<version>`. In the upcoming v0.1.21 release, `gaori version --json` and `gaori --version --json` report `name`, the single-`v` `version`, `read_schemas` for `excerpt` and `runs show`, and the observation error table. See the [CLI handshake](docs/integration-guide.md#1-select-and-verify-the-binary).
+`gaori version` and `gaori --version` print `gaori v<version>`. Both JSON forms report `name`, the single-`v` `version`, all nine observation `read_schemas`, and the 14 typed `errors`. Read payloads from `data` and check the process exit before decoding. Observation failures return `gaori.error/v1` on stdout and diagnostics on stderr. See the [CLI observation contract](docs/user-interface.md#json-observation).
 
 ## Optional: configure an AI coding agent
 
@@ -236,7 +236,7 @@ gaori config check
 gaori --json config check
 ```
 
-The result reports safe command metadata and rule counts; it deliberately omits argv and redaction definitions. It does not verify that configured executables exist or that commands pass.
+JSON reports safe command metadata and rule counts in `gaori.config-check/v1.data`, including the integer `schema_version`. Output omits argv and redaction definitions. It does not verify that configured executables exist or that commands pass.
 
 To confirm that your redaction patterns actually fire, point the same preflight at an existing raw log:
 
@@ -345,7 +345,9 @@ gaori --json runs list --scope scoped --run-id parent-run-001
 gaori runs list --scope all --include-running
 ```
 
-Default `runs list` keeps the v0.1.20 flat JSON and reports completed standalone evidence. `--limit 0` is unlimited. An explicit `--scope`, `--run-id` or `--include-running` adds `scope`, `run_id`, `native_id` and `liveness` to flat JSON rows. `--run-id` requires explicit `scoped` or `all` scope and restricts the scoped portion. Marker rows have `status: null` and liveness `running`, `abandoned` or `unknown`. Use this opt-in for cockpit observation and keep command completion on MCP `await_run` or the CLI process handle.
+Default `runs list` reports completed standalone evidence in pages of 20. Use `--limit <1..50>` to size a page. JSON uses `gaori.runs-list/v1` with rows in `data.runs`. Continue with `--cursor <token>` from `page.next_cursor` and the same selectors until the cursor is `null`. Human output prints the continuation when another page exists. `--run-id` requires explicit `scoped` or `all` scope. Marker rows have `status: null` and liveness `running`, `abandoned`, or `unknown`. Use MCP `await_run` or the CLI process handle for completion.
+
+Use `gaori --json excerpt <native-id> <failure-id>` for digest-verified evidence or `gaori --json excerpt --summary <summary.json> <failure-id>` for a bounded local path. Both use `gaori.excerpt/v1`. The excerpt content is in `data.content`.
 
 Listing reads terminal status and, when requested, the bounded marker. It creates no artifacts and never reads raw logs. `--status` matches terminal rows and `--tag` requires every named tag on a row. MCP `list_runs` continues to index completed standalone evidence. See the [CLI reference](docs/user-interface.md#run-listing-notes).
 

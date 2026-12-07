@@ -29,7 +29,7 @@ func TestBinaryConfigCheckIsReadOnly(t *testing.T) {
 		ConfigPath   string `json:"config_path"`
 		CommandCount int    `json:"command_count"`
 	}
-	if err := json.Unmarshal(output, &result); err != nil {
+	if err := json.Unmarshal(binaryObservationFields(t, output, "gaori.config-check/v1")["data"], &result); err != nil {
 		t.Fatalf("decode config check: %v output=%s", err, output)
 	}
 	if result.ConfigPath != ".gaori/tester.yaml" || result.CommandCount != 1 {
@@ -76,7 +76,7 @@ func TestBinaryConfigCheckSampleReportsCountsWithoutLeakingSampleContent(t *test
 			} `json:"patterns"`
 		} `json:"redaction_sample"`
 	}
-	if err := json.Unmarshal(jsonOutput, &result); err != nil {
+	if err := json.Unmarshal(binaryObservationFields(t, jsonOutput, "gaori.config-check/v1")["data"], &result); err != nil {
 		t.Fatalf("decode config check: %v output=%s", err, jsonOutput)
 	}
 	if result.RedactionSample == nil {

@@ -1,9 +1,10 @@
 package cli
 
 import (
-	"encoding/json"
+	"errors"
 	"flag"
 	"io"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -45,28 +46,25 @@ type configCheckRedactionSample struct {
 }
 
 type configCheckResult struct {
-	ConfigPath        string               `json:"config_path"`
-	SchemaVersion     int                  `json:"schema_version"`
-	CommandCount      int                  `json:"command_count"`
-	RuleCount         int                  `json:"rule_count"`
-	ActiveRuleCount   int                  `json:"active_rule_count"`
-	DisabledRuleCount int                  `json:"disabled_rule_count"`
-	Commands          []configCheckCommand `json:"commands"`
-	// RedactionSample is a pointer with omitempty so that, without --sample, the
-	// emitted JSON stays byte-identical to the existing preflight shape.
-	RedactionSample *configCheckRedactionSample `json:"redaction_sample,omitempty"`
+	ConfigPath        string                      `json:"config_path"`
+	SchemaVersion     int                         `json:"schema_version"`
+	CommandCount      int                         `json:"command_count"`
+	RuleCount         int                         `json:"rule_count"`
+	ActiveRuleCount   int                         `json:"active_rule_count"`
+	DisabledRuleCount int                         `json:"disabled_rule_count"`
+	Commands          []configCheckCommand        `json:"commands"`
+	RedactionSample   *configCheckRedactionSample `json:"redaction_sample,omitempty"`
 }
 
 const configCheckUsage = "usage: gaori config check [--sample <raw-log>]"
+const configCheckObservationSchema = "gaori.config-check/v1"
 
-func configCommand(opts globalOptions, args []string, stdout, stderr io.Writer) int {
-	if opts.OutputDir != "" || opts.RunID != "" {
-		writeLine(stderr, "config check supports only the --repo, --config, and --json global options")
-		return int(model.ExitCodeConfigError)
+func configCommand(opts globalOptions, args []string, stdout, stderr io.Writer, info BuildInfo) int {
+	if opts.outputDirSet || opts.runIDSet || opts.OutputDir != "" || opts.RunID != "" {
+		return writeObservationFailureCode(opts, stdout, stderr, info, "invalid_arguments", errors.New("config check supports only the --repo, --config, and --json global options"))
 	}
 	if len(args) == 0 || args[0] != "check" {
-		writeLine(stderr, configCheckUsage)
-		return int(model.ExitCodeConfigError)
+		return writeObservationFailureCode(opts, stdout, stderr, info, "invalid_arguments", errors.New(configCheckUsage))
 	}
 
 	fs := flag.NewFlagSet("config check", flag.ContinueOnError)
@@ -74,27 +72,18 @@ func configCommand(opts globalOptions, args []string, stdout, stderr io.Writer) 
 	var sample string
 	fs.StringVar(&sample, "sample", "", "raw log to measure redaction coverage against")
 	if err := fs.Parse(args[1:]); err != nil {
-		writeLine(stderr, err)
-		return int(model.ExitCodeConfigError)
+		return writeObservationFailureCode(opts, stdout, stderr, info, "invalid_arguments", err)
 	}
 	if len(fs.Args()) != 0 {
-		writeLine(stderr, configCheckUsage)
-		return int(model.ExitCodeConfigError)
+		return writeObservationFailureCode(opts, stdout, stderr, info, "invalid_arguments", errors.New(configCheckUsage))
 	}
 
-	result, err := checkConfig(opts.RepoRoot, opts.ConfigPath, sample)
+	result, code, err := checkConfig(opts.RepoRoot, opts.ConfigPath, sample)
 	if err != nil {
-		writeLine(stderr, err)
-		return model.ExitCodeFor(err)
+		return writeObservationFailureCode(opts, stdout, stderr, info, code, err)
 	}
 	if opts.JSON {
-		data, err := json.Marshal(result)
-		if err != nil {
-			writeLine(stderr, err)
-			return int(model.ExitCodeArtifactError)
-		}
-		writeLine(stdout, string(data))
-		return 0
+		return writeObservationResult(opts, stdout, stderr, info, configCheckObservationSchema, result, nil)
 	}
 	writeLine(stdout, "Gaori configuration is valid")
 	writef(stdout, "Config: %s\n", result.ConfigPath)
@@ -123,18 +112,28 @@ func writeRedactionSample(stdout io.Writer, sample *configCheckRedactionSample) 
 	writef(stdout, "Redaction totals: matches=%d replaced_bytes=%d\n", sample.TotalMatches, sample.ReplacedBytes)
 }
 
-func checkConfig(repoRoot, configPath, samplePath string) (configCheckResult, error) {
+func configLoadObservationCode(configPath string, err error) string {
+	if errors.Is(err, os.ErrNotExist) {
+		if configPath != "" {
+			return "config_path_not_found"
+		}
+		return "config_not_found"
+	}
+	return observationCodeForExit(err, "config_invalid")
+}
+
+func checkConfig(repoRoot, configPath, samplePath string) (configCheckResult, string, error) {
 	cfg, resolvedConfig, err := config.Load(repoRoot, configPath, false)
 	if err != nil {
-		return configCheckResult{}, err
+		return configCheckResult{}, configLoadObservationCode(configPath, err), err
 	}
 	loadedRules, err := rules.LoadAll(repoRoot)
 	if err != nil {
-		return configCheckResult{}, err
+		return configCheckResult{}, observationCodeForExit(err, "config_invalid"), err
 	}
 	redactor, err := safety.NewRedactor(cfg.Redaction.Patterns)
 	if err != nil {
-		return configCheckResult{}, err
+		return configCheckResult{}, observationCodeForExit(err, "config_invalid"), err
 	}
 	result := configCheckResult{
 		ConfigPath:    displayConfigPath(repoRoot, resolvedConfig),
@@ -172,11 +171,11 @@ func checkConfig(repoRoot, configPath, samplePath string) (configCheckResult, er
 	if samplePath != "" {
 		sample, err := measureRedactionSample(repoRoot, samplePath, redactor)
 		if err != nil {
-			return configCheckResult{}, err
+			return configCheckResult{}, "input_unreadable", err
 		}
 		result.RedactionSample = sample
 	}
-	return result, nil
+	return result, "", nil
 }
 
 // measureRedactionSample reports how each configured pattern performed against

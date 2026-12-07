@@ -93,7 +93,8 @@ func observationIntegrationData(t *testing.T, raw []byte, schema string) json.Ra
 	if err := json.Unmarshal(raw, &document); err != nil {
 		t.Fatal(err)
 	}
-	if document.Schema != schema || len(document.Page) != 0 || document.Source.Revision != artifacts.SHA256(document.Data) {
+	if document.Schema != schema || (len(document.Page) != 0) != (schema == runsListObservationSchema) ||
+		document.Source.Revision != artifacts.ObservationRevision(document.Data, document.Page) {
 		t.Fatalf("invalid envelope: %s", raw)
 	}
 	return document.Data
@@ -124,7 +125,7 @@ func TestObservationPublishWindow(t *testing.T) {
 	if _, err := artifacts.WriteSummaryJSON(paths, summary); err != nil {
 		t.Fatal(err)
 	}
-	list := runObservationIntegration(t, repo, 0, "runs", "list", "--scope", "scoped", "--include-running", "--run-id", "slot")
+	list := observationIntegrationData(t, runObservationIntegration(t, repo, 0, "runs", "list", "--scope", "scoped", "--include-running", "--run-id", "slot"), runsListObservationSchema)
 	if !bytes.Contains(list, []byte(`"status":null`)) || !bytes.Contains(list, []byte(`"liveness":"running"`)) ||
 		!bytes.Contains(list, []byte(`"attempt_id":"`+nextObservationAttempt+`"`)) {
 		t.Fatalf("list did not classify the publish window from the marker: %s", list)
@@ -226,7 +227,7 @@ func TestObservationLegacyAndSensitivity(t *testing.T) {
 	checkObservationIntegrationError(t, repo, "excerpt_unverified_legacy", false, "excerpt", integrationObservationID, "F001")
 	checkObservationIntegrationError(t, repo, "attempt_mismatch", false, "runs", "show", "--attempt-id", firstObservationAttempt, integrationObservationID)
 	checkObservationIntegrationError(t, repo, "attempt_mismatch", false, "excerpt", "--attempt-id", firstObservationAttempt, integrationObservationID, "F001")
-	if flat := runObservationIntegration(t, repo, 0, "excerpt", "--summary", paths.SummaryJSON, "F001"); string(flat) != `{"content":"evidence","excerpt_path":"excerpts/F001.log","failure_id":"F001"}`+"\n" {
-		t.Fatalf("legacy stdout=%s", flat)
+	if data := observationIntegrationData(t, runObservationIntegration(t, repo, 0, "excerpt", "--summary", paths.SummaryJSON, "F001"), excerptObservationSchema); string(data) != `{"content":"evidence","excerpt_path":"excerpts/F001.log","failure_id":"F001"}` {
+		t.Fatalf("legacy data=%s", data)
 	}
 }

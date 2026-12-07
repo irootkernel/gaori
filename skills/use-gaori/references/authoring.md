@@ -26,7 +26,7 @@ Validate config and stored rules before relying on them; reuse the result while 
 gaori --json config check
 ```
 
-This checks the schema and every stored rule but does not verify executable availability or command success. Its output intentionally omits command argv and redaction definitions. Use [read JSON](read-json.md) for preflight and parser list/catalog output.
+This checks the schema and every stored rule but does not verify executable availability or command success. Its output intentionally omits command argv and redaction definitions. Use [read JSON](read-json.md) for preflight and parser discovery. In the enveloped forms, read `data.schema_version`, `data.commands`, and optional `data.redaction_sample` for config, and `data.parsers` for discovery. Catalog keeps `gaori-parser-catalog.v1` in `data.schema_version`. Preserve typed errors and the process exit.
 
 Add `--sample <raw-log>` when changing `redaction.patterns` to verify the patterns actually fire. It reports each pattern by its position in configured order with the match count and replaced bytes, never the matched text or any part of the pattern definition, and creates nothing. Counts come from one ordered pass, so a pattern may report `matches: 0` because an earlier pattern already replaced its input. A `matches: 0` at a position you expected to fire is the finding to report; map the position back to your own `redaction.patterns` order. The complete sample is measured at any size; a missing or non-regular sample fails with exit `2`.
 

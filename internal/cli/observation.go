@@ -36,8 +36,8 @@ func parseObservationFlags(command string, args []string) (observationFlags, err
 		fs.StringVar(&values.summary, "summary", "", "summary path")
 	}
 	err := fs.Parse(args)
-	// Keep the first parser error. On malformed invocations, finish identifying
-	// local flags so the legacy form keeps its stderr-only argument errors.
+	// Keep the first error while identifying legacy summary options for the
+	// version shortcut, which historically takes precedence for that form.
 	for parseErr := err; parseErr != nil; parseErr = fs.Parse(args) {
 		rest := fs.Args()
 		if len(rest) == 0 && len(args) > 0 {
@@ -69,7 +69,7 @@ func (values observationFlags) legacyExcerpt() bool {
 	return values.summarySet && !values.attemptSet && len(values.operands) != 2
 }
 
-func isObservationRequest(args []string) bool {
+func isRunAddressedRead(args []string) bool {
 	if len(args) >= 2 && args[0] == "runs" && args[1] == "show" {
 		return true
 	}
@@ -80,12 +80,14 @@ func isObservationRequest(args []string) bool {
 	return false
 }
 
-func writeDispatchError(opts globalOptions, args []string, stdout, stderr io.Writer, info BuildInfo, err error) int {
-	if opts.JSON && isObservationRequest(args) {
-		return writeObservationError(stdout, stderr, info, "invalid_arguments", err)
+func writeDispatchError(opts globalOptions, stdout, stderr io.Writer, info BuildInfo, err error) int {
+	switch opts.command {
+	case "run", "summarize", "rules", "clean", "mcp", "version", "help":
+		writeLine(stderr, err)
+		return int(model.ExitCodeConfigError)
+	default:
+		return writeObservationFailureCode(opts, stdout, stderr, info, "invalid_arguments", err)
 	}
-	writeLine(stderr, err)
-	return int(model.ExitCodeConfigError)
 }
 
 func observationArgumentError(opts globalOptions, values observationFlags, operands int, usage string, parseErr error) error {
@@ -116,11 +118,26 @@ func writeObservationFailure(opts globalOptions, stdout, stderr io.Writer, info 
 	if !errors.As(err, &code) {
 		code = "internal_error"
 	}
+	return writeObservationFailureCode(opts, stdout, stderr, info, string(code), err)
+}
+
+func writeObservationFailureCode(opts globalOptions, stdout, stderr io.Writer, info BuildInfo, code string, err error) int {
 	if opts.JSON {
-		return writeObservationError(stdout, stderr, info, string(code), err)
+		return writeObservationError(stdout, stderr, info, code, err)
 	}
 	writeLine(stderr, err)
-	return lookupObservationError(string(code)).ExitCode
+	return lookupObservationError(code).ExitCode
+}
+
+func observationCodeForExit(err error, configError string) string {
+	switch model.ErrorCode(model.ExitCodeFor(err)) {
+	case model.ExitCodeConfigError:
+		return configError
+	case model.ExitCodeArtifactError:
+		return "artifact_integrity_error"
+	default:
+		return "internal_error"
+	}
 }
 
 type runObservationData struct {
@@ -195,7 +212,7 @@ func runsShowCommand(opts globalOptions, args []string, stdout, stderr io.Writer
 		return writeObservationFailure(opts, stdout, stderr, info, err)
 	}
 	if opts.JSON {
-		return writeObservationResult(opts, stdout, stderr, info, runsShowObservationSchema, runsShowData(run))
+		return writeObservationResult(opts, stdout, stderr, info, runsShowObservationSchema, runsShowData(run), nil)
 	}
 	if run.Status != nil {
 		writef(stdout, "%s\t%s\tstatus=%s\texit=%d\tfailures=%d\n", run.NativeID, run.Status.CommandID, run.Status.Status, run.Status.ExitCode, run.Summary.FailureCount)
@@ -217,12 +234,11 @@ type excerptObservationData struct {
 
 func excerptCommand(opts globalOptions, args []string, stdout, stderr io.Writer, info BuildInfo) int {
 	values, parseErr := parseObservationFlags("excerpt", args)
+	if parseErr != nil {
+		return writeObservationFailureCode(opts, stdout, stderr, info, "invalid_arguments", parseErr)
+	}
 	if values.legacyExcerpt() {
-		if parseErr != nil {
-			writeLine(stderr, parseErr)
-			return int(model.ExitCodeConfigError)
-		}
-		return excerptFromSummary(opts, values.summary, values.operands, stdout, stderr)
+		return excerptFromSummary(opts, values.summary, values.operands, stdout, stderr, info)
 	}
 	if err := observationArgumentError(opts, values, 2, runExcerptUsage, parseErr); err != nil {
 		return writeObservationFailure(opts, stdout, stderr, info, err)
@@ -241,14 +257,14 @@ func excerptCommand(opts globalOptions, args []string, stdout, stderr io.Writer,
 			DigestStatus: "verified", ExcerptSHA256: failure.ExcerptSHA256,
 			RedactionConfigured: run.Status.RedactionConfigured, Content: string(content),
 		}
-		return writeObservationResult(opts, stdout, stderr, info, excerptObservationSchema, data)
+		return writeObservationResult(opts, stdout, stderr, info, excerptObservationSchema, data, nil)
 	}
 	writeString(stdout, string(content))
 	return 0
 }
 
-func writeObservationResult(opts globalOptions, stdout, stderr io.Writer, info BuildInfo, schema string, data any) int {
-	if err := writeObservationEnvelope(stdout, info, schema, data, nil); err != nil {
+func writeObservationResult(opts globalOptions, stdout, stderr io.Writer, info BuildInfo, schema string, data any, page *observationPage) int {
+	if err := writeObservationEnvelope(stdout, info, schema, data, page); err != nil {
 		return writeObservationFailure(opts, stdout, stderr, info, err)
 	}
 	return 0

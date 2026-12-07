@@ -54,11 +54,20 @@ func helpCommandPath(args []string) []string {
 func writeHelp(w io.Writer, path []string) error {
 	key := strings.Join(path, " ")
 	text, ok := helpText[key]
-	if !ok {
+	if !ok || len(path) > 0 && !isTopLevelCommand(path[0]) {
 		return fmt.Errorf("unknown help topic %q", key)
 	}
 	writeString(w, text)
 	return nil
+}
+
+func isTopLevelCommand(command string) bool {
+	switch command {
+	case "version", "run", "excerpt", "summarize", "clean", "runs", "config", "rules", "parsers", "mcp", "help":
+		return true
+	default:
+		return false
+	}
 }
 
 var helpText = map[string]string{
@@ -90,7 +99,7 @@ Use "gaori help <command>" for command details.
 	"version": `Usage: gaori version [--json]
 
 Show the selected Gaori binary name and v-prefixed semantic version.
-JSON output also includes read_schemas and errors.
+JSON output also includes read_schemas and errors for nine observation schemas.
 `,
 	"run": `Usage:
   gaori run <command-id>
@@ -108,8 +117,8 @@ Copy and summarize an existing raw log without rerunning its command.
   gaori excerpt [--attempt-id <uuid>] <native-id> <failure-id>
   gaori excerpt --summary <summary.json> <failure-id>
 
-Verify a bounded excerpt by run and failure ID. Run-addressed JSON uses
-gaori.excerpt/v1. The local --summary form keeps its existing flat JSON.
+Verify a bounded excerpt by run and failure ID. The local --summary form reads
+a bounded regular summary file. Both forms use gaori.excerpt/v1 with --json.
 `,
 	"clean": `Usage: gaori clean (--older-than <Nd> | --all) [--dry-run]
 
@@ -131,8 +140,10 @@ Report completed standalone evidence by default, newest first. Select scoped
 or all evidence with --scope. --run-id requires explicit scoped or all scope
 and restricts the scoped portion. --include-running adds cockpit marker
 observations. --status matches terminal rows: passed, failed, timed_out,
-killed, or internal_error. --limit 0 is unlimited. Reads no raw logs and
-creates no artifacts.
+killed, or internal_error. Page size defaults to 20 and accepts 1 through 50.
+Use --cursor <token> with the same selectors to continue.
+JSON uses gaori.runs-list/v1 with data and page.next_cursor. Reads no raw logs
+and creates no artifacts.
 `,
 	"runs show": `Usage: gaori runs show [--attempt-id <uuid>] <native-id>
 
@@ -145,13 +156,15 @@ gaori.runs-show/v1. Accepts --repo and --json and opens no raw logs.
 Derive deterministic statistics from validated completed standalone evidence for
 one configured command. The default limit is 20. A revision selector uses clean
 samples by default; --include-dirty includes clean and dirty samples for that
-same revision. Reads no raw logs, executes nothing, and creates nothing.
+same revision. JSON uses gaori.runs-stats/v1. Reads no raw logs, executes
+nothing, and creates nothing.
 `,
 	"runs estimate": `Usage: gaori runs estimate <command-id> --elapsed-ms <1..86400000> [--git-revision <full-object-id>] [--include-dirty] [--limit <1..50>]
 
 Compare positive caller-observed elapsed time with validated successful history
-for one configured command. The default limit is 20. This command does not
-observe a live process, execute anything, or create artifacts.
+for one configured command. The default limit is 20. JSON uses
+gaori.runs-estimate/v1. This command does not observe a live process, execute
+anything, or create artifacts.
 `,
 	"config": `Usage: gaori config check [--sample <raw-log>]
 
@@ -159,14 +172,14 @@ Validate project configuration and stored rules without running commands or crea
 `,
 	"config check": `Usage: gaori config check [--sample <raw-log>]
 
-Validate the selected config and every stored rule. Argv and redaction
-definitions are intentionally omitted from the output.
+Validate the selected config and every stored rule. JSON uses
+gaori.config-check/v1. Output omits argv and redaction definitions.
 
 --sample <raw-log> additionally reports, per configured redaction pattern, how
 many times it matched that log and how many bytes it replaced. Patterns apply in
 sequence, so an earlier pattern can leave a later one at zero. Matched text,
 surrounding lines, and pattern definitions are never printed. A missing,
-unreadable, non-regular, or larger-than-256-KiB sample fails with exit code 2.
+unreadable, or non-regular sample fails with exit code 2.
 `,
 	"parsers": `Usage: gaori parsers <command>
 
@@ -177,14 +190,18 @@ Commands:
 
 Use "gaori help parsers <command>" for command details.
 `,
-	"parsers list": "Usage: gaori parsers list\n\nList every available parser label in ascending order. Reads no config and\ncreates nothing.\n",
+	"parsers list": `Usage: gaori parsers list
+
+List every available parser label in ascending order. JSON uses
+gaori.parsers-list/v1. Reads no config and creates nothing.
+`,
 	"parsers detect": `Usage: gaori parsers detect <raw-log>
 
 Report, for every available parser label, how many candidate failure records it
 would extract from one existing raw log and whether that label's own summary
 heuristic recognizes the log. Reads no config, applies no project rules, and
-creates nothing. Output carries only label names, counts, and verdicts, never
-text from the log.
+creates nothing. JSON uses gaori.parsers-detect/v1. Output carries only label
+names, counts, and verdicts, leaving log text local.
 
 Detect reports candidates only. Several labels can legitimately report a
 candidate for one log, so it never names a recommended label: select one
@@ -193,8 +210,9 @@ label reports a candidate.
 `,
 	"parsers catalog": `Usage: gaori --json parsers catalog
 
-Print the code-owned parser catalog as JSON with schema gaori-parser-catalog.v1:
-exactly one entry per available label carrying its label, support tier
+Print the code-owned parser catalog as gaori.parsers-catalog/v1 with
+data.schema_version gaori-parser-catalog.v1. Each available label has one entry
+carrying its label, support tier
 (supported or experimental), and stable output family, sorted by label in
 ascending bytewise order. Requires --json; without it the command fails with
 exit code 2 and writes only usage guidance to stderr. Reads no config, executes

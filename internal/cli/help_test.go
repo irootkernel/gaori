@@ -15,6 +15,10 @@ func TestHelpSurfacesExitSuccessfully(t *testing.T) {
 		want string
 	}{
 		{args: []string{"--help"}, want: "Usage: gaori [global options] <command>"},
+		{args: []string{"--json", "--help"}, want: "Commands:"},
+		{args: []string{"--json", "runs", "--help"}, want: "gaori runs <command>"},
+		{args: []string{"--json", "config", "--help"}, want: "gaori config check"},
+		{args: []string{"--json", "parsers", "--help"}, want: "gaori parsers <command>"},
 		{args: []string{"help"}, want: "Commands:"},
 		{args: []string{"help", "run"}, want: "gaori run <command-id>"},
 		{args: []string{"--json", "help", "run"}, want: "gaori run <command-id>"},
@@ -23,6 +27,9 @@ func TestHelpSurfacesExitSuccessfully(t *testing.T) {
 		{args: []string{"run", "--help", "--json"}, want: "Arguments after -- belong to the child"},
 		{args: []string{"config", "check", "--help"}, want: "gaori config check"},
 		{args: []string{"runs", "--help"}, want: "Inspect a run by native ID"},
+		{args: []string{"help", "runs", "list"}, want: "--cursor <token>"},
+		{args: []string{"help", "runs", "list"}, want: "defaults to 20 and accepts 1 through 50"},
+		{args: []string{"help", "runs", "list"}, want: "gaori.runs-list/v1"},
 		{args: []string{"help", "runs", "show"}, want: "gaori.runs-show/v1"},
 		{args: []string{"excerpt", "--help"}, want: "gaori.excerpt/v1"},
 		{args: []string{"version", "--help"}, want: "read_schemas and errors"},

@@ -221,12 +221,12 @@ func TestBinaryCompleteLogAnalysisEntrypoints(t *testing.T) {
 				}
 				excerpt := boundedPipelineJSON[struct {
 					Content string `json:"content"`
-				}](t, bin, layoutRepo, "excerpt", "--summary", result.SummaryJSON, "F001")
+				}](t, bin, layoutRepo, "gaori.excerpt/v1", "excerpt", "--summary", result.SummaryJSON, "F001")
 				if !strings.Contains(excerpt.Content, "token=<redacted>") || strings.Contains(excerpt.Content, "token=secret") {
 					t.Fatalf("%s excerpt consumer redaction: %q", layout, excerpt.Content)
 				}
 				summary, _, _ := loadBinaryRunArtifacts(t, layoutRepo, result)
-				proposal := boundedPipelineJSON[model.RuleProposal](t, bin, layoutRepo, "rules", "propose", "--summary", result.SummaryJSON, "--failure", "F001")
+				proposal := boundedPipelineJSON[model.RuleProposal](t, bin, layoutRepo, "", "rules", "propose", "--summary", result.SummaryJSON, "--failure", "F001")
 				if proposal.Rule.Provenance.SourceLogSHA256 != summary.RawLogSHA256 || proposal.Rule.Provenance.SourceSpan != summary.Failures[0].RawSpan {
 					t.Fatalf("%s proposal provenance: %+v", layout, proposal.Rule.Provenance)
 				}

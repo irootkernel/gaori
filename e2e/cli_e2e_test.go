@@ -69,7 +69,15 @@ func TestBinaryVersionHandshake(t *testing.T) {
 	if err := json.Unmarshal(jsonOutput, &fields); err != nil {
 		t.Fatal(err)
 	}
-	const schemas = `[{"command":"excerpt","schema":"gaori.excerpt/v1","target":"repo","remote":true,"local_flags":["--summary"],"local_effects":["lock"]},{"command":"runs show","schema":"gaori.runs-show/v1","target":"repo","remote":true,"local_effects":["lock"]}]`
+	const schemas = `[{"command":"config check","schema":"gaori.config-check/v1","target":"repo","remote":true,"local_flags":["--config","--sample"]},` +
+		`{"command":"excerpt","schema":"gaori.excerpt/v1","target":"repo","remote":true,"local_flags":["--summary"],"local_effects":["lock"]},` +
+		`{"command":"parsers catalog","schema":"gaori.parsers-catalog/v1","target":"none","remote":true},` +
+		`{"command":"parsers detect","schema":"gaori.parsers-detect/v1","target":"repo","remote":false},` +
+		`{"command":"parsers list","schema":"gaori.parsers-list/v1","target":"none","remote":true},` +
+		`{"command":"runs estimate","schema":"gaori.runs-estimate/v1","target":"repo","remote":true,"local_flags":["--config"]},` +
+		`{"command":"runs list","schema":"gaori.runs-list/v1","target":"repo","remote":true,"local_effects":["lock"]},` +
+		`{"command":"runs show","schema":"gaori.runs-show/v1","target":"repo","remote":true,"local_effects":["lock"]},` +
+		`{"command":"runs stats","schema":"gaori.runs-stats/v1","target":"repo","remote":true,"local_flags":["--config"]}]`
 	if len(fields) != 4 || string(fields["name"]) != `"gaori"` || string(fields["version"]) != strconv.Quote(version) || string(fields["read_schemas"]) != schemas {
 		t.Fatalf("unexpected version handshake: %s", jsonOutput)
 	}
@@ -247,6 +255,12 @@ func TestBinaryConfiguredRunAndExcerpt(t *testing.T) {
 	}
 	if strings.Contains(string(excerptOut), "secret_") {
 		t.Fatalf("expected excerpt metadata to be redacted, got %q", string(excerptOut))
+	}
+	wireExcerpt := invokeObservationBinary(t, bin, repo, 0, "--json", "excerpt", "--summary", summaryPath, "F001")
+	var data map[string]string
+	if err := json.Unmarshal(binaryObservationFields(t, wireExcerpt, "gaori.excerpt/v1")["data"], &data); err != nil ||
+		len(data) != 3 || data["failure_id"] != "F001" || data["excerpt_path"] != summary.Failures[0].Excerpt || data["content"] != string(excerptOut) {
+		t.Fatalf("JSON excerpt disagrees with human output: %s (%v)", wireExcerpt, err)
 	}
 	if err := os.Remove(summaryPath); err != nil {
 		t.Fatalf("remove summary before summarize: %v", err)
@@ -813,6 +827,7 @@ func TestBinaryArtifactContainment(t *testing.T) {
 			if strings.Contains(string(out), "other-run-secret") {
 				t.Fatalf("cross-run excerpt content leaked: %q", out)
 			}
+			requireBinaryObservationError(t, invokeObservationBinary(t, bin, repo, 3, "--json", "excerpt", "--summary", summaryPath, "F001"), "artifact_integrity_error")
 		})
 	}
 }
@@ -1253,7 +1268,7 @@ func TestBinaryRunInsightsAreArtifactBackedAndReadOnly(t *testing.T) {
 		t.Fatalf("stats: %v: %s", err, statsOutput)
 	}
 	var stats insights.CommandStats
-	if err := json.Unmarshal(statsOutput, &stats); err != nil {
+	if err := json.Unmarshal(binaryObservationFields(t, statsOutput, "gaori.runs-stats/v1")["data"], &stats); err != nil {
 		t.Fatal(err)
 	}
 	if stats.Schema != "gaori-command-stats.v1" || stats.Selector.Policy != "clean_only" || stats.ObservedTerminalCount != 5 || stats.Outcomes["passed"].Count != 5 {
@@ -1265,7 +1280,7 @@ func TestBinaryRunInsightsAreArtifactBackedAndReadOnly(t *testing.T) {
 		t.Fatalf("estimate: %v: %s", err, estimateOutput)
 	}
 	var estimate insights.Estimate
-	if err := json.Unmarshal(estimateOutput, &estimate); err != nil {
+	if err := json.Unmarshal(binaryObservationFields(t, estimateOutput, "gaori.runs-estimate/v1")["data"], &estimate); err != nil {
 		t.Fatal(err)
 	}
 	if estimate.Schema != "gaori-command-estimate.v1" || estimate.Availability != insights.Available || estimate.SuccessfulSampleCount != 5 {

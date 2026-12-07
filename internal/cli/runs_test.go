@@ -79,6 +79,7 @@ func writeRunsInsightRun(t *testing.T, repo, runName string, fixture runsInsight
 	sort.Strings(failureHashes)
 	status := model.Status{
 		Status: fixture.status, CommandID: "unit", Tags: []string{"unit"}, ExitCode: exitCode,
+		GitRevision: fixture.revision, GitDirty: fixture.dirty,
 		ExtractorStatus: model.ExtractorStatusPrecise, SummaryPath: summaryRel, SummarySHA256: artifacts.SHA256(summaryData),
 		RawLogPath: summary.RawLog, RawLogSHA256: rawHash, FailureSignatures: failureHashes, WarningSignatures: []string{}, UpdatedAt: endedAt,
 	}
@@ -134,13 +135,13 @@ func TestRunsListReportsCompletedEvidenceWithSelectors(t *testing.T) {
 		t.Fatalf("exit=%d stderr=%s", exitCode, stderr.String())
 	}
 	var all runsListResult
-	if err := json.Unmarshal(stdout.Bytes(), &all); err != nil {
+	if err := json.Unmarshal(requireObservationJSON(t, stdout.Bytes(), "gaori.runs-list/v1")["data"], &all); err != nil {
 		t.Fatal(err)
 	}
 	if len(all.Runs) != 3 || all.Runs[0].CommandID != "e2e" || all.Runs[2].CommandID != "unit" {
 		t.Fatalf("expected newest-first listing, got %+v", all.Runs)
 	}
-	if all.Runs[0].FailureCount != 1 {
+	if all.Runs[0].FailureCount == nil || *all.Runs[0].FailureCount != 1 {
 		t.Fatalf("expected failure count from status signatures: %+v", all.Runs[0])
 	}
 
@@ -150,7 +151,7 @@ func TestRunsListReportsCompletedEvidenceWithSelectors(t *testing.T) {
 		t.Fatalf("exit=%d stderr=%s", exitCode, stderr.String())
 	}
 	var filtered runsListResult
-	if err := json.Unmarshal(stdout.Bytes(), &filtered); err != nil {
+	if err := json.Unmarshal(requireObservationJSON(t, stdout.Bytes(), "gaori.runs-list/v1")["data"], &filtered); err != nil {
 		t.Fatal(err)
 	}
 	if len(filtered.Runs) != 1 || filtered.Runs[0].CommandID != "e2e" {
@@ -163,7 +164,7 @@ func TestRunsListReportsCompletedEvidenceWithSelectors(t *testing.T) {
 		t.Fatalf("exit=%d stderr=%s", exitCode, stderr.String())
 	}
 	var limited runsListResult
-	if err := json.Unmarshal(stdout.Bytes(), &limited); err != nil {
+	if err := json.Unmarshal(requireObservationJSON(t, stdout.Bytes(), "gaori.runs-list/v1")["data"], &limited); err != nil {
 		t.Fatal(err)
 	}
 	if len(limited.Runs) != 2 {
@@ -171,27 +172,104 @@ func TestRunsListReportsCompletedEvidenceWithSelectors(t *testing.T) {
 	}
 }
 
-func TestRunsListStage1Compatibility(t *testing.T) {
+func TestRunsListCutover(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
-	writeRunsListStatus(t, repo, "20260801T000000", "unit", []string{"go", "unit"}, model.RunStatusPassed, 0)
+	clean := false
+	writeRunsInsightRun(t, repo, "20260801T000000", runsInsightFixture{durationMS: 10, revision: runsRevisionA, dirty: &clean})
 	writeRunsListStatus(t, repo, "20260802T000000", "web", []string{"web"}, model.RunStatusFailed, 7)
-	const legacy = `{"runs":[` +
-		`{"run_dir":".gaori/runs/standalone/20260802T000000","command_id":"web","tags":["web"],"status":"failed","exit_code":7,"extractor_status":"precise","failure_count":1,"updated_at":"0001-01-01T00:00:00Z","summary_markdown":".gaori/runs/standalone/20260802T000000/web.summary.md","summary_json":".gaori/runs/standalone/20260802T000000/web.summary.json","status_json":".gaori/runs/standalone/20260802T000000/web.status.json"},` +
-		`{"run_dir":".gaori/runs/standalone/20260801T000000","command_id":"unit","tags":["go","unit"],"status":"passed","exit_code":0,"extractor_status":"precise","failure_count":1,"updated_at":"0001-01-01T00:00:00Z","summary_markdown":".gaori/runs/standalone/20260801T000000/unit.summary.md","summary_json":".gaori/runs/standalone/20260801T000000/unit.summary.json","status_json":".gaori/runs/standalone/20260801T000000/unit.status.json"}],"skipped_runs":0}` + "\n"
-	for _, args := range [][]string{
-		{"--repo", repo, "--json", "runs", "list"},
-		{"runs", "list", "--limit", "0", "--repo", repo, "--json"},
+
+	page := func(args ...string) (map[string]json.RawMessage, string) {
+		t.Helper()
+		exit, out, stderr := runMain(t, append([]string{"--repo", repo, "--json", "runs", "list"}, args...)...)
+		if exit != 0 || stderr != "" {
+			t.Fatalf("%v exit=%d stdout=%q stderr=%q", args, exit, out, stderr)
+		}
+		fields := requireObservationJSON(t, []byte(out), "gaori.runs-list/v1")
+		next := requireJSONFields(t, fields["page"], "next_cursor")
+		var cursor string
+		if err := json.Unmarshal(next["next_cursor"], &cursor); err != nil {
+			t.Fatal(err)
+		}
+		return requireJSONFields(t, fields["data"], "runs", "skipped_runs"), cursor
+	}
+	first, cursor := page("--limit", "1")
+	if !strings.HasPrefix(cursor, "v1.") || !strings.Contains(string(first["runs"]), `"native_id":"20260802T000000"`) {
+		t.Fatalf("first page: %s cursor=%q", first["runs"], cursor)
+	}
+	second, exhausted := page("--limit", "1", "--cursor", cursor)
+	if exhausted != "" {
+		t.Fatalf("unexpected continuation: %q", exhausted)
+	}
+	var rows []map[string]json.RawMessage
+	if err := json.Unmarshal(second["runs"], &rows); err != nil || len(rows) != 1 {
+		t.Fatalf("second page: %s (%v)", second["runs"], err)
+	}
+	row := rows[0]
+	for field, want := range map[string]string{
+		"scope": `"standalone"`, "native_id": `"20260801T000000"`, "run_id": "null", "liveness": "null",
+		"git_revision": `"` + runsRevisionA + `"`, "git_dirty": "false", "status": `"passed"`,
 	} {
-		if exit, stdout, stderr := runMain(t, args...); exit != 0 || stderr != "" || stdout != legacy {
-			t.Errorf("%v exit=%d stderr=%q\ngot  %q\nwant %q", args, exit, stderr, stdout, legacy)
+		if string(row[field]) != want {
+			t.Errorf("%s=%s, want %s", field, row[field], want)
 		}
 	}
-	if exit, stdout, stderr := runMain(t, "runs", "list", "--version"); exit != 0 || stderr != "" || stdout != "gaori v0.1.20\n" {
-		t.Fatalf("version shortcut: %d stdout=%q stderr=%q", exit, stdout, stderr)
+	empty, cursor := page("--tag", "unmatched")
+	if string(empty["runs"]) != "[]" || cursor != "" {
+		t.Fatalf("empty list: %s cursor=%q", empty["runs"], cursor)
 	}
-	if exit, stdout, stderr := runMain(t, "runs", "list", "--scope", "--version"); exit != 2 || stdout != "" || !strings.Contains(stderr, "unsupported scope") {
-		t.Fatalf("local option value was consumed as a global flag: %d stdout=%q stderr=%q", exit, stdout, stderr)
+	if exit, out, stderr := runMain(t, "--repo", repo, "runs", "list", "--tag", "unmatched"); exit != 0 || stderr != "" || out != "No runs matched\nRuns: 0 (skipped=0)\n" {
+		t.Fatalf("empty human list exit=%d stdout=%q stderr=%q", exit, out, stderr)
+	}
+	if exit, out, stderr := runMain(t, "runs", "list", "--version"); exit != 0 || stderr != "" || out != "gaori v0.1.20\n" {
+		t.Fatalf("version shortcut: %d stdout=%q stderr=%q", exit, out, stderr)
+	}
+	if exit, out, stderr := runMain(t, "runs", "list", "--scope", "--version"); exit != 2 || out != "" || !strings.Contains(stderr, "unsupported scope") {
+		t.Fatalf("local option value was consumed as a global flag: %d stdout=%q stderr=%q", exit, out, stderr)
+	}
+
+	// A half-populated terminal pair fails closed. Invalid page options take
+	// precedence even when a selected directory contains corrupt evidence.
+	statusPath := filepath.Join(repo, ".gaori", "runs", "standalone", "20260801T000000", "unit.status.json")
+	statusBytes, err := os.ReadFile(statusPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var status model.Status
+	if err := json.Unmarshal(statusBytes, &status); err != nil {
+		t.Fatal(err)
+	}
+	status.GitDirty = nil
+	if err := artifacts.WriteStatusJSON(model.ArtifactPaths{BoundaryDir: repo, BaseDir: filepath.Dir(statusPath), StatusJSON: statusPath}, status); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		opts []string
+		exit int
+		code string
+	}{
+		{nil, 3, "artifact_integrity_error"},
+		{[]string{"--limit", "0"}, 2, "invalid_arguments"},
+		{[]string{"--limit", "51"}, 2, "invalid_arguments"},
+		{[]string{"--cursor="}, 2, "cursor_invalid"},
+		{[]string{"--cursor", "v1.bogus"}, 2, "cursor_invalid"},
+	} {
+		for _, jsonMode := range []bool{false, true} {
+			args := []string{"--repo", repo}
+			if jsonMode {
+				args = append(args, "--json")
+			}
+			args = append(append(args, "runs", "list"), tc.opts...)
+			exit, out, stderr := runMain(t, args...)
+			if exit != tc.exit || stderr == "" {
+				t.Fatalf("args=%v exit=%d stdout=%q stderr=%q", args, exit, out, stderr)
+			}
+			if jsonMode {
+				requireObservationErrorJSON(t, []byte(out), tc.code)
+			} else if out != "" {
+				t.Fatalf("unexpected human output: %q", out)
+			}
+		}
 	}
 }
 
@@ -221,7 +299,7 @@ func TestRunsListIsReadOnlyAndHumanReadable(t *testing.T) {
 func TestRunsListOptionNamesRemainUsableAsSearchOperands(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
-	for _, query := range []string{"--status", "--limit", "--proposal"} {
+	for _, query := range []string{"--status", "--limit", "--cursor", "--elapsed-ms", "--git-revision", "--proposal"} {
 		var stdout, stderr bytes.Buffer
 		if exitCode := Main([]string{"--repo", repo, "rules", "search", query, "--json"}, &stdout, &stderr); exitCode != 0 {
 			t.Fatalf("query=%s exit=%d stdout=%s stderr=%s", query, exitCode, stdout.String(), stderr.String())
@@ -270,7 +348,7 @@ func TestRunsStatsSelectorsAndHumanJSONParity(t *testing.T) {
 		t.Fatalf("exit=%d stderr=%s", exitCode, stderr)
 	}
 	var stats insights.CommandStats
-	if err := json.Unmarshal([]byte(output), &stats); err != nil {
+	if err := json.Unmarshal(requireObservationJSON(t, []byte(output), "gaori.runs-stats/v1")["data"], &stats); err != nil {
 		t.Fatal(err)
 	}
 	if stats.Schema != "gaori-command-stats.v1" || stats.Selector.Policy != "clean_only" || stats.ObservedTerminalCount != 2 || stats.Outcomes["passed"].Count != 1 || stats.ClassifiedFailedRuns != 1 {
@@ -281,7 +359,7 @@ func TestRunsStatsSelectorsAndHumanJSONParity(t *testing.T) {
 	if exitCode != 0 {
 		t.Fatalf("exit=%d stderr=%s", exitCode, stderr)
 	}
-	if err := json.Unmarshal([]byte(output), &stats); err != nil {
+	if err := json.Unmarshal(requireObservationJSON(t, []byte(output), "gaori.runs-stats/v1")["data"], &stats); err != nil {
 		t.Fatal(err)
 	}
 	if stats.Selector.Policy != "include_dirty" || stats.ObservedTerminalCount != 2 || stats.Outcomes["failed"].Count != 1 || stats.Outcomes["passed"].Distribution.MeanMS != 3000 {
@@ -303,7 +381,7 @@ func TestRunsStatsSelectorsAndHumanJSONParity(t *testing.T) {
 	if exitCode != 0 {
 		t.Fatalf("no match exit=%d stderr=%s", exitCode, stderr)
 	}
-	if err := json.Unmarshal([]byte(output), &stats); err != nil {
+	if err := json.Unmarshal(requireObservationJSON(t, []byte(output), "gaori.runs-stats/v1")["data"], &stats); err != nil {
 		t.Fatal(err)
 	}
 	if stats.Availability != insights.NoMatchingSamples || stats.ObservedTerminalCount != 0 {
@@ -327,7 +405,7 @@ func TestRunsEstimateAvailableInsufficientAndReadOnly(t *testing.T) {
 		t.Fatalf("exit=%d stderr=%s", exitCode, stderr)
 	}
 	var estimate insights.Estimate
-	if err := json.Unmarshal([]byte(output), &estimate); err != nil {
+	if err := json.Unmarshal(requireObservationJSON(t, []byte(output), "gaori.runs-estimate/v1")["data"], &estimate); err != nil {
 		t.Fatal(err)
 	}
 	if estimate.Schema != "gaori-command-estimate.v1" || estimate.Availability != insights.Available || estimate.SuccessfulSampleCount != 5 || estimate.HistoricalCompletedCount == nil || *estimate.HistoricalCompletedCount != 2 || estimate.Targets["median"].RemainingMS != 500 {
@@ -361,7 +439,7 @@ func TestRunsEstimateAvailableInsufficientAndReadOnly(t *testing.T) {
 		t.Fatalf("insufficient exit=%d stderr=%s", exitCode, stderr)
 	}
 	estimate = insights.Estimate{}
-	if err := json.Unmarshal([]byte(output), &estimate); err != nil {
+	if err := json.Unmarshal(requireObservationJSON(t, []byte(output), "gaori.runs-estimate/v1")["data"], &estimate); err != nil {
 		t.Fatal(err)
 	}
 	if estimate.Availability != insights.InsufficientSamples || estimate.HistoricalCompletedCount != nil || estimate.Targets != nil {
@@ -390,6 +468,11 @@ func TestRunsInsightsRejectInvalidInputAndUnsafeEvidence(t *testing.T) {
 		if exitCode != int(model.ExitCodeConfigError) || stdout != "" {
 			t.Fatalf("args=%v exit=%d stdout=%q", args, exitCode, stdout)
 		}
+		exitCode, stdout, stderr := runMain(t, append([]string{"--json"}, args...)...)
+		if exitCode != 2 || stderr == "" {
+			t.Fatalf("args=%v exit=%d stdout=%q stderr=%q", args, exitCode, stdout, stderr)
+		}
+		requireObservationErrorJSON(t, []byte(stdout), "invalid_arguments")
 	}
 
 	writeRunsInsightRun(t, repo, "20260801T000000", runsInsightFixture{durationMS: 1000})
@@ -401,4 +484,9 @@ func TestRunsInsightsRejectInvalidInputAndUnsafeEvidence(t *testing.T) {
 	if exitCode != int(model.ExitCodeArtifactError) || stdout != "" || stderr == "" {
 		t.Fatalf("unsafe evidence exit=%d stdout=%q stderr=%q", exitCode, stdout, stderr)
 	}
+	exitCode, stdout, stderr = runMain(t, "--repo", repo, "--json", "runs", "estimate", "unit", "--elapsed-ms", "1")
+	if exitCode != 3 || stderr == "" {
+		t.Fatalf("unsafe JSON history exit=%d stdout=%q stderr=%q", exitCode, stdout, stderr)
+	}
+	requireObservationErrorJSON(t, []byte(stdout), "artifact_integrity_error")
 }

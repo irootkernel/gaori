@@ -422,20 +422,17 @@ Absolute `--output-dir` and `--summary` inputs remain valid where documented; th
 
 Cleanup does not load project config and does not infer retention. It cannot target scoped runs or caller-selected output directories. Raw-log preservation remains mandatory during evidence creation; explicit operator cleanup ends retention only for successfully removed completed standalone runs.
 
-## Data flow: list standalone evidence
+## Data flow: page CLI run evidence
 
-```text
-1. User runs `gaori runs list`, optionally with `--tag`, `--status`, and `--limit`.
-2. CLI accepts `--run-id` with explicit `--scope scoped` or `--scope all`. It rejects `--config`, `--output-dir`, invalid selectors, and negative limits before filesystem inspection.
-3. Listing reads direct `.gaori/runs/standalone/` entries and reuses the cleanup recognition and completeness rules.
-4. Unrecognized directory names and runs with no regular top-level status artifact are counted as skipped.
-5. Each completed status artifact is read through the repository-root `os.Root` boundary under the summary byte bound and decoded.
-6. Selectors filter the decoded records, results are ordered newest first, and `--limit` truncates after selection.
-```
+1. CLI validates the scope, tags, status, `--run-id`, page limit, and optional cursor before scanning. `--run-id` requires explicit scoped or all scope. The default page size is 20 and the maximum is 50.
+2. `artifacts.ListRuns` reads bounded status and optional marker files through rooted directories. Default standalone recognition follows cleanup. A different marker attempt can supersede an older status when liveness is requested. The shared marker probe maps lock contention, acquisition, and unsupported locking to `running`, `abandoned`, and `unknown`. A detected slot change prompts one retry. Repeat instability yields `artifact_integrity_error`.
+3. The engine sorts by scope, descending UTC time and run key, then ascending displayed command ID and stem digest. Standalone uses the directory timestamp. Scoped marker and terminal rows use `started_at` and `updated_at`, respectively.
+4. Both renderers page the sorted snapshot. The opaque v1 cursor binds normalized selectors to the last ordering key without serializing the unredacted standalone command stem. Continuation uses that key even when its anchor row is removed or moves. A scoped rerun may cross a page boundary.
+5. `gaori.runs-list/v1` returns `data.runs`, `data.skipped_runs`, and nullable `page.next_cursor`. The revision hashes the emitted `data` bytes, one newline, and the emitted `page` bytes. Other observations hash the emitted `data` bytes alone.
 
-Default listing shares cleanup recognition and supplies the legacy flat CLI, MCP `list_runs` and historical insights. The CLI's opt-in listing uses rooted reads over standalone timestamp directories and scoped `<run-id>/artifacts/test/` directories. It reads bounded status and optional marker files. Summaries, excerpts and raw logs stay unopened. A different marker attempt can supersede an older status when liveness is requested. The shared marker probe maps lock contention, acquisition and unsupported locking to `running`, `abandoned` and `unknown`, respectively. It retries the slot once on a detected file change and fails the list if the second read is unstable. Verified `runs show` additionally checks summary integrity.
+OBSRV-006 moves the existing JSON CLI observations onto the one I4 format with nine declarations and the closed error table. Consumers admit the exact command and schema from the handshake and their registered contracts. The handshake declares repository targeting, remote eligibility, local flags, and lock effects. Remote consumers project the nested payload through a registered DTO and keep Mac-only paths local. See the [ADR-0025 command matrix and projection policy](../architecture-decision-records/README.md#adr-0025-cli-observation-profile-and-enveloped-read-only-json).
 
-The opt-in engine sorts by scope, descending UTC time and run key, then ascending displayed command ID and stem digest. Every standalone row uses its directory timestamp. Scoped marker and terminal rows use `started_at` and `updated_at`, respectively. The internal v1 cursor binds normalized selectors to the last ordering key without serializing the unredacted standalone command stem. A scoped rerun can move across an existing page boundary. The shared observation revision hashes the emitted `data` JSON and, when present, a newline and the emitted `page` JSON. Stage 1 has no list cursor or revision output. See [ADR-0025 listing and paging](../architecture-decision-records/README.md#listing-and-paging).
+MCP `list_runs` and historical insights still call the standalone-only inventory. The MCP inventory and insights payloads stay flat, and MCP `get_excerpt` stays session-local. CLI listing leaves summaries, excerpts, and raw logs unopened. Verified `runs show` additionally checks summary integrity.
 
 ## Data flow: derive historical command insights
 
@@ -480,7 +477,7 @@ recovery, and detailed evidence inspection remain with `use-gaori`.
 
 Discovery shares the parser registry with extraction so a supported label cannot exist in one and be missing from the other. It reports only label names, counts, verdicts, and byte totals, never text taken from the log, so it needs no redactor and writes nothing. It is a selection aid, not a parser selector, not generic fallback, and not a decision about which parser is correct.
 
-The JSON-only `parsers catalog` reads the same registry descriptors for their code-owned support tier and stable output family, emitting one bytewise-label-sorted entry per available label under schema `gaori-parser-catalog.v1`. It shares discovery's side-effect boundary — no config, no execution, no artifacts — and adds no parser selection.
+The JSON-only `parsers catalog` reads the same registry descriptors for their code-owned support tier and stable output family, emitting one bytewise-label-sorted entry per available label in `gaori.parsers-catalog/v1.data.parsers`. The inner `data.schema_version` remains `gaori-parser-catalog.v1`. It shares discovery's side-effect boundary — no config, no execution, no artifacts — and adds no parser selection.
 
 ## Config model
 
