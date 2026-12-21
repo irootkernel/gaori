@@ -14,6 +14,11 @@ import (
 	"github.com/irootkernel/gaori/internal/rawevidence"
 )
 
+func TestMain(m *testing.M) {
+	_ = os.Unsetenv("AQUARIUM_CONTEXT")
+	os.Exit(m.Run())
+}
+
 func assertDegradedArtifacts(t *testing.T, baseDir, commandID string, wantStatus model.RunStatus, wantExitCode int) []byte {
 	t.Helper()
 	return assertArtifactContract(t, baseDir, commandID, wantStatus, wantExitCode, model.ExtractorStatusDegraded, 0)

@@ -347,6 +347,89 @@ func TestExecuteStopsContextInterruptSubscriptionOnReturn(t *testing.T) {
 	}
 }
 
+func TestWithStripEnvPreservesWorkDirPWDAndStripsGitProbeEnv(t *testing.T) {
+	// Mutates process environment via t.Setenv, so not t.Parallel().
+	const ambient = `{"v":1,"refs":["aq:dolgorae:session:strip-test"]}`
+	t.Setenv("AQUARIUM_CONTEXT", ambient)
+
+	otherDir := t.TempDir()
+	workDir := t.TempDir()
+	t.Setenv("PWD", otherDir)
+
+	ctx := WithStripEnv(context.Background(), "AQUARIUM_CONTEXT")
+	var raw bytes.Buffer
+	out, err := ExecuteContextOnly(
+		ctx,
+		workDir,
+		"unit",
+		[]string{"unit"},
+		"generic",
+		[]string{"sh", "-c", `printf 'PWD=%s\nHAS_CTX=%s\n' "$PWD" "${AQUARIUM_CONTEXT+yes}"`},
+		10,
+		&raw,
+	)
+	if err != nil {
+		t.Fatalf("ExecuteContextOnly with strip env failed: %v", err)
+	}
+	if out.Status != model.RunStatusPassed {
+		t.Fatalf("status = %q, want passed", out.Status)
+	}
+	lines := strings.Split(strings.TrimSpace(raw.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("unexpected child output %q", raw.String())
+	}
+	gotPWD := strings.TrimPrefix(lines[0], "PWD=")
+	gotInfo, err := os.Stat(gotPWD)
+	if err != nil {
+		t.Fatalf("stat child PWD %q: %v", gotPWD, err)
+	}
+	wantInfo, err := os.Stat(workDir)
+	if err != nil {
+		t.Fatalf("stat workDir %q: %v", workDir, err)
+	}
+	if !os.SameFile(gotInfo, wantInfo) {
+		t.Fatalf("child PWD = %q, want same dir as workDir %q (parent PWD was %q)", gotPWD, workDir, otherDir)
+	}
+	if lines[1] != "HAS_CTX=" {
+		t.Fatalf("child saw stripped AQUARIUM_CONTEXT: %q", raw.String())
+	}
+	if got := os.Getenv("AQUARIUM_CONTEXT"); got != ambient {
+		t.Fatalf("parent process AQUARIUM_CONTEXT mutated: got %q, want %q", got, ambient)
+	}
+
+	// Verify Git provenance probes (rev-parse and status) also strip AQUARIUM_CONTEXT.
+	fakeBin := t.TempDir()
+	probeLog := filepath.Join(fakeBin, "git-env-probe.log")
+	fakeGit := filepath.Join(fakeBin, "git")
+	const fakeRev = "0123456789abcdef0123456789abcdef01234567"
+	script := "#!/bin/sh\n" +
+		"if [ -n \"${AQUARIUM_CONTEXT+x}\" ]; then echo LEAKED >> '" + probeLog + "'; else echo STRIPPED >> '" + probeLog + "'; fi\n" +
+		"for arg in \"$@\"; do\n" +
+		"  if [ \"$arg\" = \"rev-parse\" ]; then echo '" + fakeRev + "'; exit 0; fi\n" +
+		"done\n" +
+		"exit 0\n"
+	if err := os.WriteFile(fakeGit, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	meta := CaptureStartMetadata(ctx, workDir)
+	if meta.GitRevision != fakeRev || meta.GitDirty == nil || *meta.GitDirty {
+		t.Fatalf("CaptureStartMetadata provenance = revision %q dirty %v, want %q / false", meta.GitRevision, meta.GitDirty, fakeRev)
+	}
+	probeData, err := os.ReadFile(probeLog)
+	if err != nil {
+		t.Fatalf("read git probe log: %v", err)
+	}
+	probeLines := strings.Split(strings.TrimSpace(string(probeData)), "\n")
+	if len(probeLines) != 2 || probeLines[0] != "STRIPPED" || probeLines[1] != "STRIPPED" {
+		t.Fatalf("git provenance probes leaked AQUARIUM_CONTEXT: %q", string(probeData))
+	}
+	if got := os.Getenv("AQUARIUM_CONTEXT"); got != ambient {
+		t.Fatalf("parent process AQUARIUM_CONTEXT mutated after git probes: got %q, want %q", got, ambient)
+	}
+}
+
 func waitForFile(t *testing.T, path string) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)

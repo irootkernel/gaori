@@ -77,15 +77,15 @@ CLI
 ## Data flow: configured command
 
 ```text
-1. User runs `gaori run unit`.
-2. CLI resolves repository root and config path.
-3. Config loader validates `.gaori/tester.yaml`.
+1. User runs `gaori run unit` (optionally with `--context-ref <ref>` or CLI ambient `AQUARIUM_CONTEXT`).
+2. CLI resolves repository root and config path, and validates explicit `--context-ref` syntax, 256-byte limit, and 16-ref pre-dedup cap before execution or artifact creation.
+3. Config loader validates `.gaori/tester.yaml`, then Gaori resolves `context_refs` (failing closed with exit `2` on explicit redaction collision; resolving CLI-only ambient `AQUARIUM_CONTEXT` with at most one non-echoing stderr warning, while MCP start tools accept per-start `context_refs`, ignore `AQUARIUM_CONTEXT`, and strip it from child and Git provenance probe environments).
 4. Command registry resolves `unit` to command argv / canonical tags / parser / timeout.
-5. CLI captures `started_at` and non-blocking Git provenance once, publishes the bounded redacted `<command-id>.running.json` marker inside `os.Root` (with fixed-slot `.running.lock` serialization on `--run-id` Unix builds), and then opens the contained raw log before command execution.
-6. Runner executes the command in the selected working directory using that pre-captured start metadata and streams stdout/stderr into the raw log.
+5. CLI captures `started_at` and non-blocking Git provenance once, publishes the bounded redacted `<command-id>.running.json` marker (carrying optional `context_refs` within the 72 KiB cap) inside `os.Root` (with fixed-slot `.running.lock` serialization on `--run-id` Unix builds), and then opens the contained raw log before command execution.
+6. Runner executes the command in the selected working directory using that pre-captured start metadata (preserving `AQUARIUM_CONTEXT` in CLI child environments and stripping it in MCP mode while preserving child `PWD`) and streams stdout/stderr into the raw log.
 7. CLI closes and validates the contained raw log, then the extraction engine processes the complete raw text with the selected parser plus project rules: the captured snapshot when it already holds the whole stream, otherwise a rooted reread of the raw artifact verified against the streaming byte count and digest.
 8. Redactor and noise filters shape surfaced artifacts; the artifact layer retains bounded deterministic failure/warning prefixes that fit both summary formats.
-9. Artifact writer publishes excerpts only for retained failures, then summary Markdown, summary JSON, and status JSON in that strict order, writing each through a same-directory hidden temporary file (`.<name>.tmp-<rand>`) and atomically renaming it inside `os.Root`, then conditionally unlinks `<command-id>.running.json` (`os.SameFile`) and releases locks.
+9. Artifact writer publishes excerpts only for retained failures, then summary Markdown, summary JSON (without `context_refs`), and status JSON (carrying optional `context_refs` outside `status_hash`) in that strict order, writing each through a same-directory hidden temporary file (`.<name>.tmp-<rand>`) and atomically renaming it inside `os.Root`, then conditionally unlinks `<command-id>.running.json` (`os.SameFile`) and releases locks.
 10. CLI exits with the underlying test command status or a documented Gaori internal error code.
 ```
 
@@ -96,13 +96,13 @@ On Unix, the runner starts the command in its own process group. SIGINT and SIGT
 ## Data flow: ad-hoc command
 
 ```text
-1. User runs `gaori run --parser go-test --tag go --tag unit -- go test ...`.
-2. CLI extracts global options from any position in the Gaori-owned prefix, preserves command-option values, then validates the parser, tags, explicit `--` boundary, and non-empty child argv before execution or artifact creation.
-3. Config loader reads optional project redaction/noise settings and rules; a missing default config is allowed for ad-hoc execution.
+1. User runs `gaori run --parser go-test --tag go --tag unit [--context-ref <ref>] -- go test ...`.
+2. CLI extracts global options from any position in the Gaori-owned prefix, preserves command-option values, then validates the parser, tags, explicit `--context-ref` values before `--`, explicit `--` boundary, and non-empty child argv (passing any post-`--` `--context-ref` unchanged to the child) before execution or artifact creation.
+3. Config loader reads optional project redaction/noise settings and rules (a missing default config is allowed for ad-hoc execution), then Gaori resolves `context_refs` (merging CLI-only ambient `AQUARIUM_CONTEXT`, or ignoring and stripping it from child and Git provenance probe environments in MCP mode).
 4. Tags are canonicalized, the selected parser remains exact, and applicable rules require the same parser plus all rule tags.
-5. Artifact writer captures `started_at` and non-blocking Git provenance once, publishes `<command-id>.running.json` inside `os.Root` (with fixed-slot `.running.lock` serialization on `--run-id` Unix builds), opens the contained raw log, and the runner executes the child argv unchanged with the validated ad-hoc timeout, defaulting to 600 seconds.
+5. Artifact writer captures `started_at` and non-blocking Git provenance once, publishes `<command-id>.running.json` (carrying optional `context_refs`) inside `os.Root` (with fixed-slot `.running.lock` serialization on `--run-id` Unix builds), opens the contained raw log, and the runner executes the child argv unchanged with the validated ad-hoc timeout, defaulting to 600 seconds.
 6. After safe raw-log close and validation, matching project rules run first; the selected built-in parser runs only when no rule produces a failure.
-7. Redaction, noise filtering, evidence bounding, artifact writes, and command-result handling follow the configured-command pipeline.
+7. Redaction, noise filtering, evidence bounding, artifact writes (storing `context_refs` only in terminal `status.json`), and command-result handling follow the configured-command pipeline.
 ```
 
 When `--parser` is omitted, step 2 selects `generic`. A specialized parser does not fall back to `generic` after a miss. Configured commands never accept a run-local parser override. The parser label is recorded in summary JSON through the existing metadata field; console, summary Markdown, status JSON, and watcher hash contracts remain unchanged.
@@ -110,14 +110,14 @@ When `--parser` is omitted, step 2 selects `generic`. A specialized parser does 
 ## Data flow: summarize existing raw log
 
 ```text
-1. User runs `gaori summarize [--parser <label>] fixtures/unit.raw.log`.
-2. CLI validates the optional parser, defaulting it to `generic`, and resolves the repository root, config path, and raw-log path.
-3. Config loader validates optional redaction/noise config and project rules.
+1. User runs `gaori summarize [--parser <label>] [--context-ref <ref>] fixtures/unit.raw.log`.
+2. CLI validates the optional parser (defaulting it to `generic`) and any explicit `--context-ref` values, and resolves the repository root, config path, and raw-log path before artifact creation.
+3. Config loader validates optional redaction/noise config and project rules, then Gaori resolves explicit `--context-ref` and ambient `AQUARIUM_CONTEXT` refs (failing closed with exit `2` on explicit redaction collision).
 4. Gaori infers `command_id` from the raw-log basename and uses it as a single tag when the caller does not supply `--tag` values.
 5. Artifact writer reserves a standalone run directory, or uses the fixed `--run-id` layout (acquiring `.<command-id>.running.lock` plus a single `LOCK_SH|LOCK_NB` probe on any existing marker on Unix, failing closed with exit `3` on live contention without writing any running marker), and copies the original raw bytes into it.
 6. Extraction engine applies the selected parser plus exact-parser, all-tag matching project rules to the copied evidence.
 7. Redactor and noise filters shape surfaced artifacts; the artifact layer retains bounded deterministic failure/warning prefixes that fit both summary formats.
-8. Artifact writer publishes excerpts only for retained failures, then summary Markdown, summary JSON, and status JSON in the same artifact layout and strict atomic order (`excerpts/*.log` -> `summary.md` -> `summary.json` -> `status.json`) through same-directory hidden temporary files and atomic renames inside `os.Root`. On fixed `--run-id` slots where advisory locking is supported, `summarize` unlinks any stale unlocked `<command-id>.running.json` after `status.json` publication succeeds while still holding `.<command-id>.running.lock`.
+8. Artifact writer publishes excerpts only for retained failures, then summary Markdown, summary JSON (without `context_refs`), and status JSON (carrying optional `context_refs` outside `status_hash`) in the same artifact layout and strict atomic order (`excerpts/*.log` -> `summary.md` -> `summary.json` -> `status.json`) through same-directory hidden temporary files and atomic renames inside `os.Root`. On fixed `--run-id` slots where advisory locking is supported, `summarize` unlinks any stale unlocked `<command-id>.running.json` after `status.json` publication succeeds while still holding `.<command-id>.running.lock`.
 9. CLI exits `0` when summarization succeeds because no test command was executed in this mode.
 ```
 

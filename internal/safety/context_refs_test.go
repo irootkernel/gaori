@@ -160,6 +160,13 @@ func TestResolveContextRefsAmbientEnvelopeAndDrops(t *testing.T) {
 		t.Fatalf("empty valid ambient: merged=%v diag=%q err=%v", merged, diag, err)
 	}
 
+	// Pretty-printed RFC 8259 whitespace (spaces, tabs, CR, LF) is accepted cleanly.
+	prettyAmbient := " \t\r\n{\n\t\"v\" : 1 ,\r\n\t\"refs\" : [ \"aq:t:k:pretty\" ]\n} \r\n"
+	merged, diag, err = ResolveContextRefs(nil, prettyAmbient, true, redactor)
+	if err != nil || diag != "" || !slices.Equal(merged, []string{"aq:t:k:pretty"}) {
+		t.Fatalf("pretty-printed ambient: merged=%v diag=%q err=%v", merged, diag, err)
+	}
+
 	// Exact 4096-byte valid ambient JSON is accepted.
 	prefix := `{"v":1,"refs":["aq:t:k:exact4096"],"pad":"`
 	suffix := `"}`

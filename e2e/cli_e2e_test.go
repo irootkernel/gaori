@@ -19,6 +19,11 @@ import (
 	"github.com/irootkernel/gaori/internal/safety"
 )
 
+func TestMain(m *testing.M) {
+	_ = os.Unsetenv("AQUARIUM_CONTEXT")
+	os.Exit(m.Run())
+}
+
 type binaryRunResult struct {
 	Command         string          `json:"command"`
 	Status          model.RunStatus `json:"status"`

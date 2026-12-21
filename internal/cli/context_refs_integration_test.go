@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/irootkernel/gaori/internal/artifacts"
 	"github.com/irootkernel/gaori/internal/insights"
 	"github.com/irootkernel/gaori/internal/model"
 	"github.com/irootkernel/gaori/internal/runner"
@@ -155,8 +156,17 @@ redaction:
 	}
 	var sumStatusWith model.Status
 	readJSONArtifact(t, filepath.Join(repo, filepath.FromSlash(sumResWith.StatusJSON)), &sumStatusWith)
+	rawSumWith, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(sumResWith.SummaryJSON)))
+	if err != nil {
+		t.Fatal(err)
+	}
 	var sumSummaryWith model.Summary
-	readJSONArtifact(t, filepath.Join(repo, filepath.FromSlash(sumResWith.SummaryJSON)), &sumSummaryWith)
+	if err := json.Unmarshal(rawSumWith, &sumSummaryWith); err != nil {
+		t.Fatal(err)
+	}
+	if sumStatusWith.SummarySHA256 != artifacts.SHA256(rawSumWith) {
+		t.Fatalf("summarize with refs summary_sha256 mismatch")
+	}
 	if !slices.Equal(sumStatusWith.ContextRefs, []string{"aq:tool:task:sum-exp", "aq:dolgorae:session:sum-amb"}) {
 		t.Fatalf("summarize status context_refs = %v", sumStatusWith.ContextRefs)
 	}
@@ -176,8 +186,20 @@ redaction:
 	}
 	var sumStatusWithout model.Status
 	readJSONArtifact(t, filepath.Join(repo, filepath.FromSlash(sumResWithout.StatusJSON)), &sumStatusWithout)
+	rawSumWithout, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(sumResWithout.SummaryJSON)))
+	if err != nil {
+		t.Fatal(err)
+	}
 	var sumSummaryWithout model.Summary
-	readJSONArtifact(t, filepath.Join(repo, filepath.FromSlash(sumResWithout.SummaryJSON)), &sumSummaryWithout)
+	if err := json.Unmarshal(rawSumWithout, &sumSummaryWithout); err != nil {
+		t.Fatal(err)
+	}
+	if sumSummaryWith.AttemptID == sumSummaryWithout.AttemptID {
+		t.Fatalf("expected distinct attempt IDs across summarize runs, got %q", sumSummaryWith.AttemptID)
+	}
+	if sumStatusWithout.SummarySHA256 != artifacts.SHA256(rawSumWithout) {
+		t.Fatalf("summarize without refs summary_sha256 mismatch")
+	}
 
 	if sumStatusWith.StatusHash != sumStatusWithout.StatusHash {
 		t.Fatalf("status_hash changed with context_refs: with=%s without=%s", sumStatusWith.StatusHash, sumStatusWithout.StatusHash)
@@ -192,18 +214,13 @@ redaction:
 	if len(sumSummaryWith.Failures) == 0 || sumSummaryWith.Failures[0].ExcerptSHA256 != sumSummaryWithout.Failures[0].ExcerptSHA256 {
 		t.Fatalf("excerpt_sha256 changed with context_refs")
 	}
-	// On-disk summary.json bytes must be 100% identical except for per-attempt UUID.
-	rawSumWith, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(sumResWith.SummaryJSON)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	rawSumWithout, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(sumResWithout.SummaryJSON)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	// On-disk summary.json bytes and summary_sha256 must be 100% identical except for per-attempt UUID.
 	normalizedWith := bytes.ReplaceAll(rawSumWith, []byte(sumSummaryWith.AttemptID), []byte(sumSummaryWithout.AttemptID))
 	if !bytes.Equal(normalizedWith, rawSumWithout) {
 		t.Fatalf("on-disk summary.json bytes differed with context_refs:\nwith:\n%s\nwithout:\n%s", normalizedWith, rawSumWithout)
+	}
+	if artifacts.SHA256(normalizedWith) != sumStatusWithout.SummarySHA256 {
+		t.Fatalf("normalized summary_sha256 differed: got %s want %s", artifacts.SHA256(normalizedWith), sumStatusWithout.SummarySHA256)
 	}
 
 	// 2b. Summarize emits exactly one non-echoing stderr warning on invalid ambient refs and supports --context-ref=value.
@@ -372,8 +389,11 @@ redaction:
 	}
 
 	// Set ambient AQUARIUM_CONTEXT in the server process environment.
-	// MCP MUST ignore it and strip it from every spawned child command (D13).
-	t.Setenv("AQUARIUM_CONTEXT", `{"v":1,"refs":["aq:dolgorae:session:stale-ambient"]}`)
+	// MCP MUST ignore it and strip it from every spawned child command (D13)
+	// without mutating server process env or breaking child PWD.
+	const ambientMCP = `{"v":1,"refs":["aq:dolgorae:session:stale-ambient"]}`
+	t.Setenv("AQUARIUM_CONTEXT", ambientMCP)
+	t.Setenv("PWD", t.TempDir())
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -438,9 +458,10 @@ redaction:
 		t.Fatalf("MCP configured child env leaked AQUARIUM_CONTEXT: %q", string(cfgRaw))
 	}
 
-	// 2. start_ad_hoc_run with no context_refs: records NO context_refs (ignores ambient) and strips AQUARIUM_CONTEXT.
+	// 2. start_ad_hoc_run with no context_refs: records NO context_refs (ignores ambient),
+	//    strips AQUARIUM_CONTEXT, and preserves child PWD == repoRoot.
 	res, adHocStart := callTool("start_ad_hoc_run", map[string]any{
-		"argv": []string{"sh", "-c", `if [ -n "${AQUARIUM_CONTEXT+x}" ]; then echo LEAKED=$AQUARIUM_CONTEXT; else echo STRIPPED; fi`},
+		"argv": []string{"sh", "-c", `if [ -n "${AQUARIUM_CONTEXT+x}" ]; then echo LEAKED=$AQUARIUM_CONTEXT; else printf 'STRIPPED\nPWD=%s\n' "$PWD"; fi`},
 		"tags": []string{"unit"},
 	})
 	if res.IsError {
@@ -459,8 +480,23 @@ redaction:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.TrimSpace(string(adHocRaw)) != "STRIPPED" {
-		t.Fatalf("MCP ad-hoc child env leaked AQUARIUM_CONTEXT: %q", string(adHocRaw))
+	adHocLines := strings.Split(strings.TrimSpace(string(adHocRaw)), "\n")
+	if len(adHocLines) != 2 || adHocLines[0] != "STRIPPED" || !strings.HasPrefix(adHocLines[1], "PWD=") {
+		t.Fatalf("MCP ad-hoc child output unexpected: %q", string(adHocRaw))
+	}
+	gotPWDInfo, err := os.Stat(strings.TrimPrefix(adHocLines[1], "PWD="))
+	if err != nil {
+		t.Fatalf("stat MCP child PWD: %v", err)
+	}
+	repoInfo, err := os.Stat(repo)
+	if err != nil {
+		t.Fatalf("stat repo: %v", err)
+	}
+	if !os.SameFile(gotPWDInfo, repoInfo) {
+		t.Fatalf("MCP child PWD = %q, want same dir as repo %q", strings.TrimPrefix(adHocLines[1], "PWD="), repo)
+	}
+	if got := os.Getenv("AQUARIUM_CONTEXT"); got != ambientMCP {
+		t.Fatalf("MCP server process AQUARIUM_CONTEXT mutated: got %q, want %q", got, ambientMCP)
 	}
 
 	// 3. Synchronous rejection on malformed or >16 context_refs before manager.start.

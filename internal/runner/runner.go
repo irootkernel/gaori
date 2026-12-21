@@ -274,7 +274,7 @@ func executeWithSignals(ctx context.Context, workDir, commandID string, tags []s
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = workDir
 	if stripNames, ok := ctx.Value(stripEnvContextKey{}).([]string); ok && len(stripNames) > 0 {
-		cmd.Env = filterEnv(os.Environ(), stripNames)
+		cmd.Env = filterEnv(cmd.Environ(), stripNames)
 	}
 	cmd.WaitDelay = gracePeriod
 	prepareProcess(cmd)

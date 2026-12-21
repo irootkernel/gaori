@@ -1,5 +1,6 @@
 DEV_TOOLCHAIN := $(CURDIR)/scripts/dev-toolchain
 export GO PYTHON RELEASE_PYTHON GOLANGCI_LINT
+unexport AQUARIUM_CONTEXT
 BINARY := gaori
 .DEFAULT_GOAL := build
 BIN_DIR := bin
