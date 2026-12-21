@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -169,6 +170,7 @@ func (m *mcpManager) start(req model.RunRequest) mcpSnapshot {
 	ctx, cancel := context.WithCancel(context.Background())
 	startGate := runner.NewStartGate()
 	ctx = runner.WithStartGate(ctx, startGate)
+	ctx = runner.WithStripEnv(ctx, "AQUARIUM_CONTEXT")
 	now := time.Now().UTC()
 	inv := &mcpInvocation{
 		snapshot:  mcpSnapshot{InvocationID: id, Revision: 1, Phase: mcpPhaseQueued, CreatedAt: now, UpdatedAt: now},
@@ -185,6 +187,7 @@ func (m *mcpManager) start(req model.RunRequest) mcpSnapshot {
 	req.RepoRoot = m.repoRoot
 	req.ConfigPath = m.configPath
 	req.OutputDir = m.outputDir
+	req.IgnoreAmbientContext = true
 	go func() {
 		var runRedactor *safety.Redactor
 		result, _, err := executeRunContext(ctx, req, runner.ExecuteContextOnly, executionObserver{
@@ -322,13 +325,15 @@ func waitMCPInvocations(ctx context.Context, all []*mcpInvocation) {
 }
 
 type startConfiguredInput struct {
-	CommandID string `json:"command_id" jsonschema:"configured command identifier"`
+	CommandID   string   `json:"command_id" jsonschema:"configured command identifier"`
+	ContextRefs []string `json:"context_refs,omitempty" jsonschema:"optional opaque correlation context refs (up to 16)"`
 }
 type startAdHocInput struct {
-	Argv       []string `json:"argv" jsonschema:"child argv without a shell"`
-	Tags       []string `json:"tags" jsonschema:"canonical rule selector tags"`
-	Parser     string   `json:"parser,omitempty" jsonschema:"built-in parser label; defaults to generic"`
-	TimeoutSec *int     `json:"timeout_sec,omitempty" jsonschema:"command timeout from 1 through 86400; defaults to 600"`
+	Argv        []string `json:"argv" jsonschema:"child argv without a shell"`
+	Tags        []string `json:"tags" jsonschema:"canonical rule selector tags"`
+	Parser      string   `json:"parser,omitempty" jsonschema:"built-in parser label; defaults to generic"`
+	TimeoutSec  *int     `json:"timeout_sec,omitempty" jsonschema:"command timeout from 1 through 86400; defaults to 600"`
+	ContextRefs []string `json:"context_refs,omitempty" jsonschema:"optional opaque correlation context refs (up to 16)"`
 }
 type invocationInput struct {
 	InvocationID string `json:"invocation_id" jsonschema:"session-local invocation identifier"`
@@ -549,11 +554,22 @@ func newMCPServer(manager *mcpManager, info BuildInfo) *mcp.Server {
 		if in.CommandID == "" {
 			return nil, mcpSnapshot{}, fmt.Errorf("command_id is required")
 		}
-		return nil, manager.start(model.RunRequest{Mode: model.RunModeConfigured, CommandID: in.CommandID}), nil
+		if err := safety.ValidateExplicitContextRefs(in.ContextRefs); err != nil {
+			return nil, mcpSnapshot{}, err
+		}
+		return nil, manager.start(model.RunRequest{
+			Mode:                 model.RunModeConfigured,
+			CommandID:            in.CommandID,
+			ContextRefs:          slices.Clone(in.ContextRefs),
+			IgnoreAmbientContext: true,
+		}), nil
 	})
 	mcp.AddTool(server, &mcp.Tool{Name: "start_ad_hoc_run", Description: "Start a tagged ad-hoc Gaori test run and return immediately.", Annotations: &write, InputSchema: boundedIntegerInputSchema[startAdHocInput]("timeout_sec", 1, 86400)}, func(_ context.Context, _ *mcp.CallToolRequest, in startAdHocInput) (*mcp.CallToolResult, mcpSnapshot, error) {
 		if len(in.Argv) == 0 {
 			return nil, mcpSnapshot{}, fmt.Errorf("argv is required")
+		}
+		if err := safety.ValidateExplicitContextRefs(in.ContextRefs); err != nil {
+			return nil, mcpSnapshot{}, err
 		}
 		timeoutSec := 0
 		if in.TimeoutSec != nil {
@@ -562,7 +578,15 @@ func newMCPServer(manager *mcpManager, info BuildInfo) *mcp.Server {
 			}
 			timeoutSec = *in.TimeoutSec
 		}
-		return nil, manager.start(model.RunRequest{Mode: model.RunModeAdHoc, Tags: in.Tags, Parser: in.Parser, TimeoutSec: timeoutSec, CommandArgv: in.Argv}), nil
+		return nil, manager.start(model.RunRequest{
+			Mode:                 model.RunModeAdHoc,
+			Tags:                 in.Tags,
+			Parser:               in.Parser,
+			TimeoutSec:           timeoutSec,
+			CommandArgv:          in.Argv,
+			ContextRefs:          slices.Clone(in.ContextRefs),
+			IgnoreAmbientContext: true,
+		}), nil
 	})
 	mcp.AddTool(server, &mcp.Tool{Name: "get_run", Description: "Read the current snapshot of a session-local Gaori run.", Annotations: &readOnly}, func(_ context.Context, _ *mcp.CallToolRequest, in invocationInput) (*mcp.CallToolResult, mcpSnapshot, error) {
 		inv, err := manager.lookup(in.InvocationID)

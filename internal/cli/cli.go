@@ -284,9 +284,9 @@ func commandOptionNeedsValue(arg string, remaining []string) bool {
 	}
 	switch remaining[0] {
 	case "run":
-		return trimmed == "tag" || trimmed == "parser" || trimmed == "timeout-sec"
+		return trimmed == "tag" || trimmed == "parser" || trimmed == "timeout-sec" || trimmed == "context-ref"
 	case "summarize":
-		return trimmed == "tag" || trimmed == "parser"
+		return trimmed == "tag" || trimmed == "parser" || trimmed == "context-ref"
 	case "excerpt":
 		return trimmed == "summary" || trimmed == "attempt-id"
 	case "clean":
@@ -387,13 +387,14 @@ func runCommand(opts globalOptions, args []string, stdout, stderr io.Writer, exe
 		}
 	}
 	req := model.RunRequest{
-		RepoRoot:   opts.RepoRoot,
-		ConfigPath: opts.ConfigPath,
-		OutputDir:  opts.OutputDir,
-		RunID:      opts.RunID,
-		JSON:       opts.JSON,
-		Parser:     parsed.Parser.value,
-		TimeoutSec: parsed.Timeout.value,
+		RepoRoot:    opts.RepoRoot,
+		ConfigPath:  opts.ConfigPath,
+		OutputDir:   opts.OutputDir,
+		RunID:       opts.RunID,
+		JSON:        opts.JSON,
+		ContextRefs: parsed.ContextRefs,
+		Parser:      parsed.Parser.value,
+		TimeoutSec:  parsed.Timeout.value,
 	}
 	if len(parsed.Tags) > 0 {
 		req.Mode = model.RunModeAdHoc
@@ -434,15 +435,17 @@ func summarizeCommand(opts globalOptions, args []string, stdout, stderr io.Write
 	fs.SetOutput(io.Discard)
 	var tags stringList
 	var parser singleRunParser
+	var contextRefs stringList
 	fs.Var(&tags, "tag", "tag (repeatable)")
 	fs.Var(&parser, "parser", "parser")
+	fs.Var(&contextRefs, "context-ref", "correlation context ref (repeatable)")
 	if err := fs.Parse(args); err != nil {
 		writeLine(stderr, err)
 		return int(model.ExitCodeConfigError)
 	}
 	rest := fs.Args()
 	if len(rest) != 1 {
-		writeLine(stderr, "usage: gaori summarize [--parser <label>] [--tag <tag> ...] <raw-log>")
+		writeLine(stderr, "usage: gaori summarize [--parser <label>] [--tag <tag> ...] [--context-ref <ref> ...] <raw-log>")
 		return int(model.ExitCodeConfigError)
 	}
 	if parser.set {
@@ -452,13 +455,14 @@ func summarizeCommand(opts globalOptions, args []string, stdout, stderr io.Write
 		}
 	}
 	req := model.RunRequest{
-		RepoRoot:   opts.RepoRoot,
-		ConfigPath: opts.ConfigPath,
-		OutputDir:  opts.OutputDir,
-		RunID:      opts.RunID,
-		JSON:       opts.JSON,
-		Tags:       tags,
-		Parser:     parser.value,
+		RepoRoot:    opts.RepoRoot,
+		ConfigPath:  opts.ConfigPath,
+		OutputDir:   opts.OutputDir,
+		RunID:       opts.RunID,
+		JSON:        opts.JSON,
+		ContextRefs: contextRefs,
+		Tags:        tags,
+		Parser:      parser.value,
 	}
 	result, exitCode, err := executeSummarize(req, rest[0])
 	if err != nil {
@@ -484,6 +488,9 @@ func executeRun(req model.RunRequest, execute commandExecutor) (runResult, int, 
 }
 
 func executeRunContext(ctx context.Context, req model.RunRequest, execute commandExecutor, observe executionObserver) (runResult, int, error) {
+	if err := safety.ValidateExplicitContextRefs(req.ContextRefs); err != nil {
+		return runResult{}, 0, err
+	}
 	if req.Mode == model.RunModeConfigured && req.Parser != "" {
 		return runResult{}, 0, model.NewGaoriError(model.ExitCodeConfigError, "validate parser", fmt.Errorf("--parser is valid only for ad-hoc runs"))
 	}
@@ -502,6 +509,16 @@ func executeRunContext(ctx context.Context, req model.RunRequest, execute comman
 	if observe.redactor != nil {
 		observe.redactor(redactor)
 	}
+	var ambientRaw string
+	var ambientPresent bool
+	if !req.IgnoreAmbientContext {
+		ambientRaw, ambientPresent = os.LookupEnv("AQUARIUM_CONTEXT")
+	}
+	contextRefs, contextDiagnostic, err := safety.ResolveContextRefs(req.ContextRefs, ambientRaw, ambientPresent, redactor)
+	if err != nil {
+		return runResult{}, 0, err
+	}
+	req.ContextRefs = contextRefs
 
 	var commandID, parser string
 	var tags []string
@@ -567,6 +584,7 @@ func executeRunContext(ctx context.Context, req model.RunRequest, execute comman
 		TimeoutSec:  timeoutSec,
 		GitRevision: startMeta.GitRevision,
 		GitDirty:    startMeta.GitDirty,
+		ContextRefs: contextRefs,
 	}, redactor)
 	if err != nil {
 		return runResult{}, 0, err
@@ -627,6 +645,7 @@ func executeRunContext(ctx context.Context, req model.RunRequest, execute comman
 		warning := safety.BoundBytes(redactor.Apply(fmt.Sprintf("warning: running marker cleanup after status publication failed: %v", err)), safety.MaxExcerptBytes)
 		result.diagnostic = appendDiagnostic(result.diagnostic, warning)
 	}
+	result.diagnostic = appendDiagnostic(result.diagnostic, contextDiagnostic)
 	return result, exitCodeFromResult(result), nil
 }
 
@@ -635,10 +654,27 @@ func executeSummarize(req model.RunRequest, rawLogArg string) (runResult, int, e
 }
 
 func executeSummarizeWithIO(req model.RunRequest, rawLogArg string, files importIO) (result runResult, code int, resultErr error) {
+	if err := safety.ValidateExplicitContextRefs(req.ContextRefs); err != nil {
+		return runResult{}, 0, err
+	}
 	cfg, _, err := config.Load(req.RepoRoot, req.ConfigPath, true)
 	if err != nil {
 		return runResult{}, 0, err
 	}
+	redactor, err := safety.NewRedactor(cfg.Redaction.Patterns)
+	if err != nil {
+		return runResult{}, 0, err
+	}
+	var ambientRaw string
+	var ambientPresent bool
+	if !req.IgnoreAmbientContext {
+		ambientRaw, ambientPresent = os.LookupEnv("AQUARIUM_CONTEXT")
+	}
+	contextRefs, contextDiagnostic, err := safety.ResolveContextRefs(req.ContextRefs, ambientRaw, ambientPresent, redactor)
+	if err != nil {
+		return runResult{}, 0, err
+	}
+	req.ContextRefs = contextRefs
 	resolved := rawLogArg
 	if !filepath.IsAbs(resolved) {
 		resolved = filepath.Join(req.RepoRoot, rawLogArg)
@@ -719,14 +755,12 @@ func executeSummarizeWithIO(req model.RunRequest, rawLogArg string, files import
 	}
 	if slotLock != nil {
 		if err := slotLock.FinishPublished(); err != nil {
-			redactor, redactorErr := safety.NewRedactor(cfg.Redaction.Patterns)
 			msg := fmt.Sprintf("warning: stale running marker cleanup after status publication failed: %v", err)
-			if redactorErr == nil {
-				msg = redactor.Apply(msg)
-			}
+			msg = redactor.Apply(msg)
 			result.diagnostic = appendDiagnostic(result.diagnostic, safety.BoundBytes(msg, safety.MaxExcerptBytes))
 		}
 	}
+	result.diagnostic = appendDiagnostic(result.diagnostic, contextDiagnostic)
 	if result.Status == model.RunStatusInternalErr {
 		return result, int(model.ExitCodeParserError), nil
 	}
@@ -826,6 +860,10 @@ func materializeArtifactsWithWriter(req model.RunRequest, cfg model.Config, path
 		return runResult{}, err
 	}
 	redactionConfigured := len(cfg.Redaction.Patterns) > 0
+	var statusContextRefs []string
+	if len(req.ContextRefs) > 0 {
+		statusContextRefs = slices.Clone(req.ContextRefs)
+	}
 	statusDoc := model.Status{
 		Schema:              model.StatusSchemaV1,
 		Status:              runOutput.Status,
@@ -845,6 +883,7 @@ func materializeArtifactsWithWriter(req model.RunRequest, cfg model.Config, path
 		FailureSignatures:   signatureHashes(summary.Failures),
 		WarningSignatures:   warningSignatureHashes(summary.Warnings),
 		UpdatedAt:           time.Now().UTC(),
+		ContextRefs:         statusContextRefs,
 	}
 	statusDoc.StatusHash = artifacts.ComputeStatusHash(statusDoc)
 	if err := writeStatus(paths, statusDoc); err != nil {
@@ -1255,6 +1294,7 @@ type parsedRunArguments struct {
 	Tags        stringList
 	Parser      singleRunParser
 	Timeout     singleRunTimeout
+	ContextRefs stringList
 	Rest        []string
 	HasBoundary bool
 }
@@ -1271,7 +1311,20 @@ func parseRunArguments(args []string) (parsedRunArguments, error) {
 			return prefix, nil
 		}
 	}
-	return parseRunFlags(args)
+	parsed, err := parseRunFlags(args)
+	if err != nil {
+		return parsedRunArguments{}, err
+	}
+	if len(parsed.Tags) == 0 && len(parsed.Rest) > 1 && !strings.HasPrefix(parsed.Rest[0], "-") && strings.HasPrefix(parsed.Rest[1], "-") {
+		tailFS := flag.NewFlagSet("run", flag.ContinueOnError)
+		tailFS.SetOutput(io.Discard)
+		tailFS.Var(&parsed.ContextRefs, "context-ref", "correlation context ref (repeatable)")
+		if err := tailFS.Parse(parsed.Rest[1:]); err != nil {
+			return parsedRunArguments{}, err
+		}
+		parsed.Rest = append([]string{parsed.Rest[0]}, tailFS.Args()...)
+	}
+	return parsed, nil
 }
 
 func parseRunFlags(args []string) (parsedRunArguments, error) {
@@ -1281,6 +1334,7 @@ func parseRunFlags(args []string) (parsedRunArguments, error) {
 	fs.Var(&parsed.Tags, "tag", "tag (repeatable)")
 	fs.Var(&parsed.Parser, "parser", "parser")
 	fs.Var(&parsed.Timeout, "timeout-sec", "ad-hoc timeout in seconds")
+	fs.Var(&parsed.ContextRefs, "context-ref", "correlation context ref (repeatable)")
 	if err := fs.Parse(args); err != nil {
 		return parsedRunArguments{}, err
 	}

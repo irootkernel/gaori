@@ -158,7 +158,11 @@ func WriteStatusJSON(paths model.ArtifactPaths, status model.Status) error {
 	if err != nil {
 		return model.NewGaoriError(model.ExitCodeArtifactError, "marshal status json", err)
 	}
-	return writeArtifact(paths, paths.StatusJSON, append(data, '\n'), "write status json")
+	written := append(data, '\n')
+	if len(written) > safety.MaxStatusBytes {
+		return model.NewGaoriError(model.ExitCodeArtifactError, "write status json", fmt.Errorf("status json exceeds %d bytes", safety.MaxStatusBytes))
+	}
+	return writeArtifact(paths, paths.StatusJSON, written, "write status json")
 }
 
 func WriteSummaryMarkdown(paths model.ArtifactPaths, summary model.Summary) error {

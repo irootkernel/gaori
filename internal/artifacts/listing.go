@@ -115,7 +115,7 @@ func listRunDirectory(repoRoot, runPath string) ([]RunListing, error) {
 			return nil, listingError("inspect standalone run contents", fmt.Errorf("status artifact %q is not a regular file", entry.Name()))
 		}
 		statusPath := filepath.Join(runPath, entry.Name())
-		data, err := safety.ReadFileWithinBytes(repoRoot, statusPath, safety.MaxSummaryBytes)
+		data, err := safety.ReadFileWithinBytes(repoRoot, statusPath, safety.MaxStatusBytes)
 		if err != nil {
 			return nil, listingError("read standalone run status", err)
 		}
@@ -174,6 +174,9 @@ func validateListedStatus(repoRoot, runPath, statusFileName string, status model
 	expected := Rel(repoRoot, filepath.Join(runPath, commandID+".summary.json"))
 	if status.SummaryPath != expected {
 		return listingError("validate standalone run status", fmt.Errorf("status artifact %q references summary %q instead of %q", statusFileName, status.SummaryPath, expected))
+	}
+	if safety.ValidateExplicitContextRefs(status.ContextRefs) != nil {
+		return listingError("validate standalone run status", fmt.Errorf("status artifact %q contains invalid context_refs", statusFileName))
 	}
 	return nil
 }

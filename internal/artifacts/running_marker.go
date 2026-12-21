@@ -87,14 +87,19 @@ func PrepareRunningMarker(marker model.RunningMarker, redactor safety.Redactor) 
 		dirty := *marker.GitDirty
 		prepared.GitDirty = &dirty
 	}
+	if len(marker.ContextRefs) > 0 {
+		prepared.ContextRefs = slices.Clone(marker.ContextRefs)
+	} else {
+		prepared.ContextRefs = nil
+	}
 
 	data, err := json.MarshalIndent(prepared, "", "  ")
 	if err != nil {
 		return model.RunningMarker{}, nil, model.NewGaoriError(model.ExitCodeArtifactError, "marshal running marker", err)
 	}
 	written := append(data, '\n')
-	if len(written) > safety.MaxSummaryBytes {
-		return model.RunningMarker{}, nil, model.NewGaoriError(model.ExitCodeArtifactError, "write running marker", fmt.Errorf("running marker exceeds %d bytes", safety.MaxSummaryBytes))
+	if len(written) > safety.MaxRunningMarkerBytes {
+		return model.RunningMarker{}, nil, model.NewGaoriError(model.ExitCodeArtifactError, "write running marker", fmt.Errorf("running marker exceeds %d bytes", safety.MaxRunningMarkerBytes))
 	}
 	return prepared, written, nil
 }

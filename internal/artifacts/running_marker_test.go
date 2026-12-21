@@ -69,7 +69,7 @@ func TestRunningMarkerRedactionAndBounds(t *testing.T) {
 		t.Fatalf("marker keys = %v, want %v", gotKeys, wantKeys)
 	}
 
-	// Enforce bounded size <= safety.MaxSummaryBytes.
+	// Enforce bounded size <= safety.MaxRunningMarkerBytes.
 	oversizedTags := make([]string, 0, 2000)
 	for i := range 2000 {
 		oversizedTags = append(oversizedTags, fmt.Sprintf("tag-%05d-%s", i, strings.Repeat("t", 40)))

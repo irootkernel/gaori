@@ -1,7 +1,7 @@
 # Gaori Architecture Decision Records
 
-Status: Accepted decisions through `ADR-0025`. `ADR-0021` is implemented through `LOMEM`; `ADR-0023` is accepted with its run/summarize adapter delivered in source by `FLOG-009`, its parser-detection adapter by `FLOG-010`, its authoring-tool adapter by `FLOG-011` and its replacement resource smoke by `FLOG-012`, completing `FLOG`; `ADR-0022` is reserved for the abandoned branch proposal; `ADR-0024` is accepted by Master during `LIVEM-001`, with atomic ordered publication and `attempt_id` delivered in source by `LIVEM-002` and the running-marker writer, fixed-slot serialization, and synchronized docs/skills delivered in source by `LIVEM-003`, completing `LIVEM` in source. `ADR-0025` is accepted with the nine-schema CLI cutover and public paging delivered in source and `OBSRV-007` traceability and MCP parity verified.
-Scope: Accepted Gaori decisions, including run-status insights, bounded-memory log processing, complete raw-log analysis, live running-marker and attempt-bound publication, and the CLI observation profile
+Status: Accepted decisions through `ADR-0026`. `ADR-0021` is implemented through `LOMEM`; `ADR-0023` is accepted with its run/summarize adapter delivered in source by `FLOG-009`, its parser-detection adapter by `FLOG-010`, its authoring-tool adapter by `FLOG-011` and its replacement resource smoke by `FLOG-012`, completing `FLOG`; `ADR-0022` is reserved for the abandoned branch proposal; `ADR-0024` is accepted by Master during `LIVEM-001`, with atomic ordered publication and `attempt_id` delivered in source by `LIVEM-002` and the running-marker writer, fixed-slot serialization, and synchronized docs/skills delivered in source by `LIVEM-003`, completing `LIVEM` in source. `ADR-0025` is accepted with the nine-schema CLI cutover and public paging delivered in source and `OBSRV-007` traceability and MCP parity verified. `ADR-0026` is accepted under Master decision D56 and the `CTXRF` Execution Envelope, with inputs, validation, merge, storage, and MCP isolation delivered in source by `CTXRF-001` and observation reads/filtering/capability handshake planned in `CTXRF-002`.
+Scope: Accepted Gaori decisions, including run-status insights, bounded-memory log processing, complete raw-log analysis, live running-marker and attempt-bound publication, the CLI observation profile, and correlation context refs
 
 ## ADR status legend
 
@@ -891,7 +891,7 @@ Successful JSON reads exit `0` and emit one `{schema, tool_version, source: {rev
 
 `source.revision` is `"sha256:<64 lowercase hex>"` over the exact emitted JSON bytes of `data`, followed by one newline and the exact emitted JSON bytes of `page` when present. This is the deterministic I4 read-snapshot change marker (§6.2/§6.3). Artifact integrity and identity use their own digests (`status_hash`, `summary_sha256`, `raw_log_sha256`, `excerpt_sha256`, and signature hashes). `CTXRF-001` (`ADR-0026`) owns D11/R4-21 rules when `context_refs` are surfaced.
 
-`version --json` retains `name` and `version` and adds `read_schemas` and `errors` in `OBSRV-003`. Its plain-text version and the toolchain script retain their current behavior. The closed Gaori `read_schemas[]` keys are `command`, `schema`, `target`, `remote`, and the optional arrays `local_flags` and `local_effects`, omitted when empty. Advertise exactly `[]` in `OBSRV-003`, `excerpt` and `runs show` in `OBSRV-004` and `OBSRV-005`, and all nine in `OBSRV-006`. Sort `read_schemas[]` by `command` and `errors[]` by `code`, both ascending. Sort `local_flags` and `local_effects` lexicographically.
+`version --json` retains `name` and `version` and adds `read_schemas` and `errors` in `OBSRV-003`. Its plain-text version and the toolchain script retain their current behavior. [ADR-0026](#adr-0026-correlation-context-refs-as-opaque-attribution-hints) narrowly amends this handshake to permit the additive root key `"capabilities": ["context_refs"]` once `CTXRF-002` activates `runs list --context-ref`. The closed Gaori `read_schemas[]` keys are `command`, `schema`, `target`, `remote`, and the optional arrays `local_flags` and `local_effects`, omitted when empty. Advertise exactly `[]` in `OBSRV-003`, `excerpt` and `runs show` in `OBSRV-004` and `OBSRV-005`, and all nine in `OBSRV-006`. Sort `read_schemas[]` by `command` and `errors[]` by `code`, both ascending. Sort `local_flags` and `local_effects` lexicographically.
 
 Gul invokes `repo` reads with `--repo` and non-path selectors. For `target: "none"` it passes no target flag and uses a fixed neutral non-repository working directory. A missing required area read, an unrecognized policy key (R1-34), or a target that mismatches §9 makes the tool `incompatible`. The admitted set for each read is `declared ∩ registered` (R1-07/D51). Consumers select the envelope by its exact admitted `schema` value for that command. An absent key or recognized flat identifier uses the flat decoder. An envelope schema or major outside the admitted set fails closed. Interface Set §6.4 examples such as `gaori.parser-detect/v1` and `runs list` with `local_flags: ["--config"]` illustrate shape (§3.2). The matrix above defines Gaori's contract.
 
@@ -981,6 +981,76 @@ On 2026-12-07, Master authorized linear `main` source development for `OBSRV-006
 - Legacy evidence stays readable without backfill. A remote excerpt requires a verified digest for the selected attempt.
 - Observation keeps existing command authority and fails closed on incompatible schemas, unsafe evidence, and unverifiable reads. Watchers retain their terminal completion boundary.
 - Consumers carry both decoders during staggered installation. Each behavior task synchronizes affected runtime documentation as it lands.
+
+## ADR-0026: Correlation context refs as opaque attribution hints
+
+Status: Accepted
+Date: 2026-12-21
+Delivery: [CTXRF](../roadmap/README.md#ctxrf-correlation-context-refs)
+Requirements: [RQCTX](../specs/README.md#rqctx-correlation-context-refs)
+Implementation: Master accepted decision D56 (Gul repository `irootkernel/gul`, `docs/aquarium-interfaces/README.md`, "Aquarium interface set v1", Rev 1.7.0, commit `148b86b0a2049e9e1ed99249b019032962f3218a`) on 2026-12-21, and Initiative CO's `CTXRF` Execution Envelope approval on 2026-12-21 approved the three Gaori-local decisions in sections 4, 5, and 6 below (no auto-computed Git refs, CLI child env preservation with MCP ambient strip, and narrow `ADR-0025`/`GAORI-REQ-RQDEV-003` capability amendment). `CTXRF-001` implements the three inputs, validation, merge rule, storage, and MCP isolation in source; `CTXRF-002` activates `runs list --context-ref`, read surfacing (`context_refs` and bounded `run_ref`) in `runs show` and `runs list`, and the `version --json` capability advertisement.
+
+### Context
+
+Out-of-process observers (such as Gul under Interface Set v1 I5, decisions D4, D5, D10–D13, D25, D31, and D56) need to correlate Gaori runs with the session, task, or other work units that triggered them without coupling Gaori to any external tool, orchestrator, or workflow ledger. [ADR-0001](#adr-0001-gaori-remains-standalone-for-v01), [ADR-0002](#adr-0002-command-exit-status-is-authoritative), [ADR-0003](#adr-0003-preserve-raw-logs-and-write-compact-summaries), [ADR-0005](#adr-0005-status-json-is-the-watcher-boundary), [ADR-0024](#adr-0024-live-running-marker-and-attempt-bound-atomic-publication), and [ADR-0025](#adr-0025-cli-observation-profile-and-enveloped-read-only-json) govern standalone boundaries, authoritative exit status, redaction, watcher stability, running markers, and CLI observation.
+
+This ADR narrowly amends [ADR-0025](#adr-0025-cli-observation-profile-and-enveloped-read-only-json) and [`GAORI-REQ-RQDEV-003`](../specs/README.md#rqdev-runtime-version-identity-and-retired-development-producer) solely to permit the additive root key `"capabilities": ["context_refs"]` in `gaori version --json` and `gaori --version --json` once `CTXRF-002` ships `runs list --context-ref`. All other watcher, redaction, containment, and MCP contracts stay in force.
+
+### Decision
+
+#### 1. Grammar, `AQUARIUM_CONTEXT` serialization, and canonical `aq:gaori:run` encoding
+
+- **Reference grammar (§7.1)**: every context ref MUST satisfy `^aq:[a-z][a-z0-9]{0,31}:[a-z][a-z0-9-]{0,31}:[A-Za-z0-9][A-Za-z0-9._-]{0,186}$` and `len(ref) <= 256` UTF-8 bytes (`safety.MaxContextRefBytes = 256`, `safety.MaxContextRefNativeIDBytes = 187`). Gaori validates grammar, charset, and bounds only and never interprets, resolves, or dereferences foreign refs.
+- **Ambient variable (`AQUARIUM_CONTEXT`)**: serialized as a UTF-8 JSON object `{"v":1,"refs":[...]}` with raw byte length `<= 4096` (`safety.MaxAmbientContextBytes = 4096`) and valid UTF-8 verified before JSON parsing. Parsing rejects trailing data, requires strict JSON integer `v == 1` (rejecting floats such as `1.0`, strings such as `"1"`, other numbers, booleans, or missing `v`), requires a non-null JSON array `refs` (`[]` allowed), and ignores unknown top-level keys. Gaori reads no tool-specific environment variables (such as `DOLGORAE_*`).
+- **Canonical `aq:gaori:run` encoding**: standalone runs encode as `aq:gaori:run:<UTC-stamp>[-NNN]` (for example `aq:gaori:run:20261129T014755-001`) and scoped runs encode as `aq:gaori:run:scoped.<run-id>.<command-id>`. Ephemeral MCP invocation IDs and raw filesystem paths are never refs.
+- **Merge rule and bounds (D10, D25)**: at most 16 refs per record (`safety.MaxContextRefs = 16`). Recorded refs place explicit refs first in caller-given order, then ambient refs in array order, deduplicated keeping first occurrence. Whole-variable ambient failures ignore the entire variable with one non-echoing stderr diagnostic (`warning: ignored invalid AQUARIUM_CONTEXT`). Per-element ambient failures (non-string, grammar/`>256B`, configured redaction collision) or unique ambient refs beyond the 16-ref cap are dropped individually with one non-echoing stderr diagnostic (`warning: dropped invalid, redacted, or excess ambient AQUARIUM_CONTEXT refs`); duplicates of already-kept refs are skipped silently without warning. An ambient issue never fails or alters a run or its authoritative exit code.
+
+#### 2. Storage (`R4-21`, D56), invariant digests (D11), and byte-budget isolation
+
+- **Storage locations**: store `context_refs` (`json:"context_refs,omitempty"`) ONLY in terminal `status.json` (outside the ten ordered `status_hash` inputs) and in `<command-id>.running.json` (preserved verbatim without redaction or sorting). `summary.json` does NOT carry `context_refs`, so `summary.json` and `summary_sha256` remain 100% byte-for-byte invariant across runs that differ only in `context_refs`.
+- **Invariant integrity and identity digests**: `context_refs` NEVER enter and MUST leave strictly equal:
+  1. `status_hash`
+  2. `summary_sha256`
+  3. `raw_log_sha256`
+  4. failure `signature` (and `failure_signatures` hashes)
+  5. warning `signature` (and `warning_signatures` hashes)
+  6. `excerpt_sha256`
+  7. insights sample identity (and all `runs stats` / `runs estimate` calculations)
+  (The I4 `source.revision` hash over emitted `runs show` / `runs list` response bytes remains a read-snapshot change marker per [ADR-0025](#adr-0025-cli-observation-profile-and-enveloped-read-only-json), not an artifact integrity or identity digest.)
+- **Fixed additive byte allowance**: define `safety.MaxContextRefsBytes = 8 * 1024` (8 KiB) above `safety.MaxSummaryBytes` (64 KiB), giving `safety.MaxStatusBytes = 72 KiB` for `status.json` and `safety.MaxRunningMarkerBytes = 72 KiB` for `<command-id>.running.json` read and write bounds. `summary.json`, `summary.md`, and `BoundSummaryEvidence` remain strictly at `safety.MaxSummaryBytes` (64 KiB) so correlation refs never displace failure or warning evidence.
+
+#### 3. Self-ref omission for `--output-dir` and oversized scoped IDs (`R1-27`, `R4-18`, D4, D56)
+
+- Omit Gaori's own `aq:gaori:run` self ref for caller-selected `--output-dir` runs (D4) and for any `scoped.<run-id>.<command-id>` whose `<native-id>` exceeds §7.1's 187-byte limit (`R1-27`/`R4-18`).
+- `artifacts.SelfRunRef(nativeID)` returns `("aq:gaori:run:"+nativeID, true)` only when `len(nativeID) <= 187` and the resulting ref satisfies §7.1 grammar; otherwise it returns `("", false)`.
+- In `CTXRF-002`, `runs list` and `runs show` surface `"run_ref": "aq:gaori:run:<native-id>"` (`omitempty`) when `artifacts.SelfRunRef(nativeID)` succeeds, and omit `run_ref` when `<native-id>` exceeds 187 bytes (and `--output-dir` runs are never listed or shown by run-addressed reads per D4). Existing execution, native `runs list` and `runs show` observation (using full `native_id` without truncation), and caller-supplied `context_refs` remain intact.
+
+#### 4. Optional Git project and worktree refs (§7.3)
+
+- `aq:git:repo:<sha256>` and `aq:git:worktree:<sha256>` are optional per Interface Set §7.3. Gaori does NOT auto-compute or auto-inject them, keeping Gaori standalone while Gul computes them from `--repo`. Any valid caller-supplied `aq:git:repo:*` or `aq:git:worktree:*` ref is preserved verbatim.
+
+#### 5. Child command environment and MCP isolation (§7.4, D13)
+
+- Short-lived CLI `gaori run` reads `AQUARIUM_CONTEXT` and leaves `AQUARIUM_CONTEXT` in place in the spawned child command's environment (§7.4), leaving child execution inputs unchanged.
+- `gaori mcp` NEVER reads `AQUARIUM_CONTEXT`, provides no server-level default ref option, accepts refs only via per-start `context_refs` on `start_configured_run` and `start_ad_hoc_run`, and strips `AQUARIUM_CONTEXT` from every spawned child command environment without mutating global server process state (D13).
+
+#### 6. Narrow amendment to `ADR-0025` and `GAORI-REQ-RQDEV-003`
+
+- Permit the additive root key `"capabilities": ["context_refs"]` in `gaori version --json` and `gaori --version --json`.
+- Keep `version --json` unchanged during `CTXRF-001`; activate `"capabilities": ["context_refs"]` in `CTXRF-002` only when `runs list --context-ref` and read surfacing ship.
+
+#### 7. Explicit CLI and read boundary rules
+
+- **Explicit inputs (`run`, `summarize`, MCP start tools)**: reject malformed syntax, `>256` bytes, `>16` explicit refs (pre-dedup), or configured redaction collision (`redactor.Apply(ref) != ref`) fail-closed with exit `2` (`ExitCodeConfigError`) and a non-echoing error message BEFORE command execution or artifact creation. On MCP start tools (`start_configured_run`, `start_ad_hoc_run`), syntax, byte-bound, and `<=16` count checks reject synchronously before invocation allocation; configured redaction-collision checks run after config load before artifact path preparation or command execution, returning exit `2` in the invocation error snapshot.
+- **`runs list --context-ref <ref>` (`CTXRF-002`)**: config-free (validates §7.1 grammar and 256-byte limit only, without loading config or a redactor) and single-flag (reject repeated `--context-ref` with exit `2`, `invalid_arguments`).
+- **On-disk read integrity**: malformed or over-cap (`>16` entries) `context_refs` in `status.json` or `.running.json` fail closed on read as `artifact_integrity_error` (exit `3`); legacy artifacts with absent or empty `context_refs` remain readable without backfill.
+- **Unchanged MCP `list_runs`**: MCP `list_runs` keeps its standalone-only flat schema and adds no `context_refs` filter.
+
+### Consequences
+
+- Cross-tool observers can attribute runs without adding external tool dependencies, daemons, or workflow state to Gaori.
+- `summary.json`, `summary_sha256`, `status_hash`, signatures, `excerpt_sha256`, and insights calculations stay byte- and value-invariant across attribution changes, and evidence budgets stay isolated at 64 KiB.
+- Long-lived `gaori mcp` sessions cannot leak stale ambient context into artifacts or child processes.
 
 ## Future ADR candidates
 

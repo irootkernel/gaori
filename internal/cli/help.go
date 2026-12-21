@@ -102,16 +102,20 @@ Show the selected Gaori binary name and v-prefixed semantic version.
 JSON output also includes read_schemas and errors for nine observation schemas.
 `,
 	"run": `Usage:
-  gaori run <command-id>
-  gaori run [--parser <label>] [--timeout-sec <seconds>] --tag <tag> [--tag <tag> ...] -- <command...>
+  gaori run <command-id> [--context-ref <ref> ...]
+  gaori run [--parser <label>] [--timeout-sec <seconds>] [--context-ref <ref> ...] --tag <tag> [--tag <tag> ...] -- <command...>
 
 Run a configured command or an explicitly tagged ad-hoc argv. The child
 command exit code remains authoritative. Arguments after -- belong to the child.
 Ad-hoc timeout defaults to 600 seconds; --timeout-sec accepts 1 through 86400.
+Repeatable --context-ref attaches opaque correlation refs (up to 16 explicit
+refs, merged before ambient AQUARIUM_CONTEXT).
 `,
-	"summarize": `Usage: gaori summarize [--parser <label>] [--tag <tag> ...] <raw-log>
+	"summarize": `Usage: gaori summarize [--parser <label>] [--tag <tag> ...] [--context-ref <ref> ...] <raw-log>
 
 Copy and summarize an existing raw log without rerunning its command.
+Repeatable --context-ref attaches opaque correlation refs (up to 16 explicit
+refs, merged before ambient AQUARIUM_CONTEXT).
 `,
 	"excerpt": `Usage:
   gaori excerpt [--attempt-id <uuid>] <native-id> <failure-id>

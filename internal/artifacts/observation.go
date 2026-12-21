@@ -202,7 +202,7 @@ func probeObservationMarker(root *os.Root, name string, locker advisoryLocker) (
 		return nil, nil, advisoryLockUnknown, err
 	}
 	defer func() { _ = file.Close() }()
-	data, err := readObservationBytes(file, safety.MaxSummaryBytes)
+	data, err := readObservationBytes(file, safety.MaxRunningMarkerBytes)
 	if err != nil {
 		return nil, nil, advisoryLockUnknown, err
 	}
@@ -212,7 +212,8 @@ func probeObservationMarker(root *os.Root, name string, locker advisoryLocker) (
 	}
 	if marker.AttemptID == "" || marker.TimeoutSec <= 0 || marker.StartedAt.IsZero() ||
 		(marker.Mode != model.RunModeConfigured && marker.Mode != model.RunModeAdHoc) ||
-		(marker.GitRevision == "") != (marker.GitDirty == nil) {
+		(marker.GitRevision == "") != (marker.GitDirty == nil) ||
+		safety.ValidateExplicitContextRefs(marker.ContextRefs) != nil {
 		return nil, nil, advisoryLockUnknown, errors.New("invalid running marker metadata")
 	}
 	lock, err := locker(file, false)
@@ -258,7 +259,7 @@ func readObservationStatusAfterMarker(root *os.Root, statusName, markerName stri
 }
 
 func readObservationStatus(root *os.Root, name string) (*model.Status, error) {
-	data, err := readObservationFile(root, name, safety.MaxSummaryBytes)
+	data, err := readObservationFile(root, name, safety.MaxStatusBytes)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -268,6 +269,9 @@ func readObservationStatus(root *os.Root, name string) (*model.Status, error) {
 	var status model.Status
 	if err := json.Unmarshal(data, &status); err != nil {
 		return nil, fmt.Errorf("decode run status: %w", err)
+	}
+	if safety.ValidateExplicitContextRefs(status.ContextRefs) != nil {
+		return nil, errors.New("invalid run status context_refs")
 	}
 	return &status, nil
 }

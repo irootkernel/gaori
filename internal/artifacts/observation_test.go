@@ -423,7 +423,7 @@ func TestObservationArtifactIntegrity(t *testing.T) {
 			case "status JSON":
 				writeObservationBytes(t, paths.StatusJSON, []byte("{"))
 			case "marker size":
-				writeObservationBytes(t, paths.RunningMarker, make([]byte, safety.MaxSummaryBytes+1))
+				writeObservationBytes(t, paths.RunningMarker, make([]byte, safety.MaxRunningMarkerBytes+1))
 			case "summary size":
 				writeObservationBytes(t, paths.SummaryJSON, make([]byte, safety.MaxSummaryBytes+1))
 			case "summary digest":

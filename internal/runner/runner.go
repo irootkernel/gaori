@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"os/signal"
 	"regexp"
+	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -40,6 +42,38 @@ func (w *presenceWriter) Write(p []byte) (int, error) {
 type startGateContextKey struct{}
 type startMetadataContextKey struct{}
 type interruptsContextKey struct{}
+type stripEnvContextKey struct{}
+
+// WithStripEnv returns a derived context instructing Execute and
+// ExecuteContextOnly to strip the named environment variables from the child
+// process environment without mutating the current process environment.
+func WithStripEnv(ctx context.Context, names ...string) context.Context {
+	var merged []string
+	if existing, ok := ctx.Value(stripEnvContextKey{}).([]string); ok {
+		merged = append(merged, existing...)
+	}
+	for _, name := range names {
+		if name != "" && !slices.Contains(merged, name) {
+			merged = append(merged, name)
+		}
+	}
+	if len(merged) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, stripEnvContextKey{}, merged)
+}
+
+func filterEnv(env, stripNames []string) []string {
+	filtered := make([]string, 0, len(env))
+	for _, entry := range env {
+		key, _, hasEq := strings.Cut(entry, "=")
+		if hasEq && slices.Contains(stripNames, key) {
+			continue
+		}
+		filtered = append(filtered, entry)
+	}
+	return filtered
+}
 
 type interruptSubscription struct {
 	ch       chan os.Signal
@@ -239,6 +273,9 @@ func executeWithSignals(ctx context.Context, workDir, commandID string, tags []s
 
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = workDir
+	if stripNames, ok := ctx.Value(stripEnvContextKey{}).([]string); ok && len(stripNames) > 0 {
+		cmd.Env = filterEnv(os.Environ(), stripNames)
+	}
 	cmd.WaitDelay = gracePeriod
 	prepareProcess(cmd)
 	cmd.Stdout = capture
@@ -391,7 +428,16 @@ func inspectGitProvenance(ctx context.Context, workDir string) gitProvenance {
 	probeCtx, cancel := context.WithTimeout(ctx, gitProvenanceTimeout)
 	defer cancel()
 
-	revisionBytes, err := exec.CommandContext(probeCtx, "git", "-C", workDir, "rev-parse", "--verify", "HEAD^{commit}").Output()
+	var childEnv []string
+	if stripNames, ok := ctx.Value(stripEnvContextKey{}).([]string); ok && len(stripNames) > 0 {
+		childEnv = filterEnv(os.Environ(), stripNames)
+	}
+
+	revCmd := exec.CommandContext(probeCtx, "git", "-C", workDir, "rev-parse", "--verify", "HEAD^{commit}")
+	if childEnv != nil {
+		revCmd.Env = childEnv
+	}
+	revisionBytes, err := revCmd.Output()
 	if err != nil {
 		return gitProvenance{}
 	}
@@ -401,6 +447,9 @@ func inspectGitProvenance(ctx context.Context, workDir string) gitProvenance {
 	}
 	dirtyOutput := &presenceWriter{}
 	statusCommand := exec.CommandContext(probeCtx, "git", "-C", workDir, "status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignored=no")
+	if childEnv != nil {
+		statusCommand.Env = childEnv
+	}
 	statusCommand.Stdout = dirtyOutput
 	if err := statusCommand.Run(); err != nil {
 		return gitProvenance{}

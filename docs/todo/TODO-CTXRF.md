@@ -58,7 +58,7 @@ Let a Gaori run record which session, task or other work unit it belongs to, as 
 
 ### Storage and surfacing
 
-- Refs are stored as opaque hints in `status.json` and the `LIVEM` running marker, outside the `status_hash` inputs. Whether `summary.json` also carries them is an open `ADR-0026` point (see `CTXRF-001`).
+- Refs are stored as opaque hints in `status.json` and the `LIVEM` running marker, outside the `status_hash` inputs; accepted [`ADR-0026`](../architecture-decision-records/README.md#adr-0026-correlation-context-refs-as-opaque-attribution-hints) (citing D56 `R4-21`) keeps `summary.json` and `summary_sha256` byte-invariant without storing refs in `summary.json`.
 - Refs sit in a fixed byte allowance outside the 64 KiB `BoundSummaryEvidence` budget, so they never displace failures.
 - Refs never enter failure or warning signatures, rule selection, insights sample identity, or any other identity or deduplication digest (D11).
 - `runs list --context-ref <ref>` filters by exact match, and `runs show` and `runs list` return the recorded refs.

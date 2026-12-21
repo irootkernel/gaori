@@ -194,7 +194,7 @@ type validatedSample struct {
 
 func readSample(repoRoot string, run artifacts.RunListing) (validatedSample, error) {
 	statusPath := filepath.Join(repoRoot, filepath.FromSlash(run.StatusJSON))
-	statusData, err := readRegular(repoRoot, statusPath)
+	statusData, err := readRegular(repoRoot, statusPath, safety.MaxStatusBytes)
 	if err != nil {
 		return validatedSample{}, insightError("read standalone run status", err)
 	}
@@ -209,7 +209,7 @@ func readSample(repoRoot string, run artifacts.RunListing) (validatedSample, err
 		return validatedSample{}, insightError("validate standalone run status", fmt.Errorf("summary locator does not match listing"))
 	}
 	summaryPath := filepath.Join(repoRoot, filepath.FromSlash(status.SummaryPath))
-	summaryData, err := readRegular(repoRoot, summaryPath)
+	summaryData, err := readRegular(repoRoot, summaryPath, safety.MaxSummaryBytes)
 	if err != nil {
 		return validatedSample{}, insightError("read standalone run summary", err)
 	}
@@ -230,7 +230,7 @@ func readSample(repoRoot string, run artifacts.RunListing) (validatedSample, err
 	}}, nil
 }
 
-func readRegular(repoRoot, path string) ([]byte, error) {
+func readRegular(repoRoot, path string, limit int) ([]byte, error) {
 	info, err := safety.StatWithin(repoRoot, path)
 	if err != nil {
 		return nil, err
@@ -238,7 +238,7 @@ func readRegular(repoRoot, path string) ([]byte, error) {
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("artifact %q is not a regular file", artifacts.Rel(repoRoot, path))
 	}
-	return safety.ReadFileWithinBytes(repoRoot, path, safety.MaxSummaryBytes)
+	return safety.ReadFileWithinBytes(repoRoot, path, limit)
 }
 
 func validateSummary(status model.Status, summary model.Summary) error {

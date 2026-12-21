@@ -89,11 +89,13 @@ type Rule struct {
 }
 
 type RunRequest struct {
-	RepoRoot   string
-	ConfigPath string
-	OutputDir  string
-	RunID      string
-	JSON       bool
+	RepoRoot             string
+	ConfigPath           string
+	OutputDir            string
+	RunID                string
+	JSON                 bool
+	ContextRefs          []string
+	IgnoreAmbientContext bool
 
 	Mode        RunMode
 	CommandID   string
@@ -215,6 +217,7 @@ type Status struct {
 	WarningSignatures   []string        `json:"warning_signatures"`
 	UpdatedAt           time.Time       `json:"updated_at"`
 	StatusHash          string          `json:"status_hash"`
+	ContextRefs         []string        `json:"context_refs,omitempty"`
 }
 
 type RunningMarker struct {
@@ -226,6 +229,7 @@ type RunningMarker struct {
 	TimeoutSec  int       `json:"timeout_sec"`
 	GitRevision string    `json:"git_revision,omitempty"`
 	GitDirty    *bool     `json:"git_dirty,omitempty"`
+	ContextRefs []string  `json:"context_refs,omitempty"`
 }
 
 type ArtifactPaths struct {

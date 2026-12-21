@@ -82,6 +82,22 @@ func TestParseGlobalOptionsPreservesCommandValuesAndChildBoundary(t *testing.T) 
 	if !slices.Equal(remaining, []string{"run", "--tag", "unit", "--", "tool", "--json", "--repo", "child", "--verbose", "--lane", "--version"}) {
 		t.Fatalf("boundary remaining=%q", remaining)
 	}
+
+	opts, remaining, err = parseGlobalOptions([]string{"run", "unit", "--context-ref", "--json", "--repo", "project"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.JSON || opts.RepoRoot != "project" || !slices.Equal(remaining, []string{"run", "unit", "--context-ref", "--json"}) {
+		t.Fatalf("run context-ref value opts=%+v remaining=%q", opts, remaining)
+	}
+
+	opts, remaining, err = parseGlobalOptions([]string{"summarize", "--context-ref", "--json", "raw.log", "--repo", "project"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.JSON || opts.RepoRoot != "project" || !slices.Equal(remaining, []string{"summarize", "--context-ref", "--json", "raw.log"}) {
+		t.Fatalf("summarize context-ref value opts=%+v remaining=%q", opts, remaining)
+	}
 }
 
 func TestParseGlobalOptionsPreservesExplicitSearchOperandBoundary(t *testing.T) {

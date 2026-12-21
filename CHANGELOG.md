@@ -4,6 +4,11 @@ This file records concise shipped outcomes and the planned next stable release. 
 
 ## v0.2.0 - Unreleased
 
+### Added
+
+- Accept repeatable `--context-ref <ref>` on CLI `run` and `summarize`, read CLI-only ambient `AQUARIUM_CONTEXT` (`{"v":1,"refs":[...]}` up to 4,096 bytes), and accept optional per-start `context_refs` on MCP `start_configured_run` and `start_ad_hoc_run` while `gaori mcp` ignores `AQUARIUM_CONTEXT` and strips it from spawned child commands (`ADR-0026`).
+- Store up to 16 validated opaque `context_refs` only in `status.json` (outside `status_hash` inputs) and `<command-id>.running.json` using a 72 KiB status/marker cap (`64 KiB` + `8 KiB` additive allowance), keeping `summary.json`, `summary_sha256`, and the 64 KiB summary evidence budget strictly invariant.
+
 ### Changed
 
 - Move the CLI observation reads to their nine advertised JSON schemas in one cutover. Success places the existing read payload under `data`; failures return a typed error on stdout with diagnostics on stderr. Run and summarize results and MCP tool payloads keep their existing formats.
