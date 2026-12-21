@@ -1158,7 +1158,7 @@ func TestOversizedFailedRunPreservesRawLog(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repo, ".gaori", "tester.yaml"), []byte(configText), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	script := "#!/bin/sh\npython3 - <<'PY'\nprint('x' * 300000)\nPY\nexit 1\n"
+	script := "#!/bin/sh\nawk 'BEGIN { s = \"xxxxxxxxxx\"; for (i = 0; i < 4; i++) s = s s; for (i = 0; i < 1875; i++) printf \"%s\", s; printf \"\\n\" }'\nexit 1\n"
 	if err := os.WriteFile(filepath.Join(repo, "huge.sh"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -1180,8 +1180,8 @@ func TestOversizedFailedRunPreservesRawLog(t *testing.T) {
 	}
 	runDir := filepath.Join(runsDir, entries[0].Name())
 	raw := assertDegradedArtifacts(t, runDir, "huge", model.RunStatusFailed, 1)
-	if len(raw) == 0 {
-		t.Fatal("expected non-empty raw log artifact")
+	if len(raw) < 300000 {
+		t.Fatalf("expected oversized raw log artifact (>=300000 bytes), got %d bytes", len(raw))
 	}
 }
 

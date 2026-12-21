@@ -18,20 +18,23 @@ func TestBoundedInferenceMatchesSummarizeStatus(t *testing.T) {
 	t.Parallel()
 	inputs := summarizeInferenceInputs(t)
 	for _, parser := range extract.SupportedParsers() {
-		for _, raw := range inputs {
-			wantStatus, wantExit := inferSummarizeStatus([]byte(raw), parser)
-			failed, err := extract.SummarizeIndicatesFailure(parser, strings.NewReader(raw), int64(len(raw)))
-			if err != nil {
-				t.Fatal(err)
+		t.Run(parser, func(t *testing.T) {
+			t.Parallel()
+			for _, raw := range inputs {
+				wantStatus, wantExit := inferSummarizeStatus([]byte(raw), parser)
+				failed, err := extract.SummarizeIndicatesFailure(parser, strings.NewReader(raw), int64(len(raw)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				gotStatus, gotExit := model.RunStatusPassed, 0
+				if failed {
+					gotStatus, gotExit = model.RunStatusFailed, 1
+				}
+				if gotStatus != wantStatus || gotExit != wantExit {
+					t.Fatalf("%s input length %d: bounded %s/%d, existing %s/%d", parser, len(raw), gotStatus, gotExit, wantStatus, wantExit)
+				}
 			}
-			gotStatus, gotExit := model.RunStatusPassed, 0
-			if failed {
-				gotStatus, gotExit = model.RunStatusFailed, 1
-			}
-			if gotStatus != wantStatus || gotExit != wantExit {
-				t.Fatalf("%s input length %d: bounded %s/%d, existing %s/%d", parser, len(raw), gotStatus, gotExit, wantStatus, wantExit)
-			}
-		}
+		})
 	}
 }
 
@@ -57,22 +60,31 @@ func summarizeInferenceInputs(t *testing.T) []string {
 }
 
 func TestSummarizeIntegratedInferenceMatchesLegacy(t *testing.T) {
-	inputs := summarizeInferenceInputs(t)
-	inputs = append(inputs,
-		strings.Repeat("neutral\n", 8192),
-		strings.Repeat("neutral\n", 8192)+"FAIL ",
-		strings.Repeat(" ", 65536)+"FAIL ",
-		"\x1b["+strings.Repeat("0", 65536)+"mFAIL ",
-		"\x1b["+strings.Repeat("0", 65536),
-		"\x1b["+strings.Repeat("0", 65536)+"\nFAIL ",
-		"Tests:\n 1 failed", "FAIL", "prefix FAIL ",
-		"❌ fails (test.dart)\n", "before\n❌ fails (test.dart)\n",
-		"\xe2\x1b[31m\x9c\x97 Failed to execute", "\xff\xfeFAIL\x80",
+	t.Parallel()
+	// Full 17-parser chunk/ANSI/whitespace differential coverage lives in
+	// internal/extract.TestBoundedInferenceDifferential; this test verifies
+	// CLI file-import chunking and atomic publication wiring across
+	// representative parser families.
+	representativeParsers := []string{"generic", "vitest", "go-test", "patrol"}
+	sharedInputs := []string{
+		"",
+		"neutral output\r\n",
+		"\x1b[31mFAIL\x1b[0m ",
 		"\x1b[0\x1b[31mFAIL ",
-	)
-	for _, parser := range extract.SupportedParsers() {
+		"\xe2\x1b[31m\x9c\x97 Failed to execute",
+		strings.Repeat("neutral\n", 8192),
+		strings.Repeat("neutral\n", 8192) + "FAIL ",
+		"\x1b[" + strings.Repeat("0", 65536) + "mFAIL ",
+	}
+	for _, parser := range representativeParsers {
+		fixtureRaw, err := os.ReadFile(filepath.Join("..", "extract", "testdata", parser+".raw.log"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		inputs := append(append([]string(nil), sharedInputs...), string(fixtureRaw))
 		for index, raw := range inputs {
 			t.Run(fmt.Sprintf("%s/%d", parser, index), func(t *testing.T) {
+				t.Parallel()
 				repo := t.TempDir()
 				source := filepath.Join(repo, "input.log")
 				writeImportFixture(t, source, raw)

@@ -97,32 +97,83 @@ func TestSummarizePredicateCharacterization(t *testing.T) {
 
 func TestBoundedInferenceDifferential(t *testing.T) {
 	t.Parallel()
-	inputs := []string{"", "neutral\r\n", "\xff\xfeFAIL\x80", "\x1b[", "\x1b[31mFAIL ", "\x1b[0\nFAIL ", "\x1b[0\x1b[31mFAIL "}
+	smallInputs := []string{
+		"",
+		"neutral\r\n",
+		"\xff\xfeFAIL\x80",
+		"\x1b[",
+		"\x1b[31mFAIL ",
+		"\x1b[31mFAIL\x1b[0m ",
+		"\x1b[0\nFAIL ",
+		"\x1b[000\nFAIL ",
+		"\x1b[000",
+		"FA\x1b[31mIL ",
+		"\x1b[0\x1b[31mFAIL ",
+		"Tests:\n 1 failed",
+		"FAIL",
+		"prefix FAIL ",
+		"❌ fails (test.dart)\n",
+		"before\n❌ fails (test.dart)\n",
+		"\xe2\x1b[31m\x9c\x97 Failed to execute",
+		"Error:", "TypeError:", "ReferenceError:", "AssertionError:", "panic:", "Traceback", "FAILED", "✗",
+	}
+	seen := make(map[string]struct{}, len(smallInputs))
+	dedupedSmall := make([]string, 0, len(smallInputs))
+	addSmall := func(s string) {
+		if _, ok := seen[s]; ok {
+			return
+		}
+		seen[s] = struct{}{}
+		dedupedSmall = append(dedupedSmall, s)
+	}
+	for _, s := range smallInputs {
+		addSmall(s)
+	}
 	for _, tc := range inferenceCases {
-		inputs = append(inputs, tc.raw, "\x1b[31m"+tc.raw+"\x1b[0m", "before\n"+tc.raw+"\nafter")
+		addSmall(tc.raw)
+		addSmall("\x1b[31m" + tc.raw + "\x1b[0m")
+		addSmall("before\n" + tc.raw + "\nafter")
 	}
 	for _, label := range SupportedParsers() {
 		raw, err := os.ReadFile(filepath.Join("testdata", label+".raw.log"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		inputs = append(inputs, string(raw))
+		addSmall(string(raw))
+	}
+	smallInputs = dedupedSmall
+	largeInputs := []string{
+		strings.Repeat("neutral\n", 8192),
+		strings.Repeat("neutral\n", 8192) + "FAIL ",
+		strings.Repeat(" ", 65536) + "FAIL ",
+		"\x1b[" + strings.Repeat("0", 65536) + "mFAIL ",
+		"\x1b[" + strings.Repeat("0", 65536),
+		"\x1b[" + strings.Repeat("0", 65536) + "\nFAIL ",
 	}
 	for _, label := range SupportedParsers() {
-		for _, raw := range inputs {
-			want := inferenceOracle(label, raw)
-			for _, partitions := range [][]int{{1}, {2, 7, 3}, {17, 4093}} {
-				source := &partitionedInput{Reader: strings.NewReader(raw), widths: partitions}
-				got, err := matchInference(label, source)
+		t.Run(label, func(t *testing.T) {
+			t.Parallel()
+			check := func(raw string, partitionSets [][]int) {
+				want := inferenceOracle(label, raw)
+				for _, partitions := range partitionSets {
+					source := &partitionedInput{Reader: strings.NewReader(raw), widths: partitions}
+					got, err := matchInference(label, source)
+					if err != nil || got != want {
+						t.Fatalf("%s partitions %v on len=%d: got %v, %v; want %v", label, partitions, len(raw), got, err, want)
+					}
+				}
+				got, err := SummarizeIndicatesFailure(label, strings.NewReader(raw), int64(len(raw)))
 				if err != nil || got != want {
-					t.Fatalf("%s partitions %v on %q: got %v, %v; want %v", label, partitions, raw, got, err, want)
+					t.Fatalf("ReaderAt %s on len=%d: got %v, %v; want %v", label, len(raw), got, err, want)
 				}
 			}
-			got, err := SummarizeIndicatesFailure(label, strings.NewReader(raw), int64(len(raw)))
-			if err != nil || got != want {
-				t.Fatalf("ReaderAt %s on %q: got %v, %v; want %v", label, raw, got, err, want)
+			for _, raw := range smallInputs {
+				check(raw, [][]int{{1}, {2, 7, 3}, {17, 4093}})
 			}
-		}
+			for _, raw := range largeInputs {
+				check(raw, [][]int{{32765}})
+			}
+		})
 	}
 }
 
@@ -167,6 +218,7 @@ func TestANSIReaderMatchesVisibleText(t *testing.T) {
 }
 
 func TestBoundedInferenceGrowth(t *testing.T) {
+	t.Parallel()
 	// Synthetic ReaderAt generation keeps the harness bounded too. Whole-input
 	// predicate oracles run only on each scenario's 128-byte counterpart.
 	for _, tc := range []struct {
@@ -186,6 +238,7 @@ func TestBoundedInferenceGrowth(t *testing.T) {
 		{"retained-ansi-no-anchor", "vitest", "\x1b[", "0", "\xffFAIL ", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			probe := generatedInput{prefix: tc.prefix, unit: tc.unit, suffix: tc.suffix, size: 128}
 			var small [128]byte
 			if _, err := probe.ReadAt(small[:], 0); err != nil {
@@ -244,6 +297,7 @@ func TestBoundedInferenceReadErrors(t *testing.T) {
 }
 
 func TestANSIReplayReadVolume(t *testing.T) {
+	t.Parallel()
 	for _, size := range []int64{64 * 1024, 256 * 1024, 1024 * 1024} {
 		for _, unit := range []string{"\x1bx", "\x1b[0\xff", "\x1b\x1b[31m"} {
 			probe := generatedInput{unit: unit, size: size}

@@ -15,6 +15,7 @@ import (
 
 	"github.com/irootkernel/gaori/internal/extract"
 	"github.com/irootkernel/gaori/internal/model"
+	"github.com/irootkernel/gaori/internal/rawevidence"
 )
 
 func TestParsersListReportsEveryRegistryLabel(t *testing.T) {
@@ -161,48 +162,65 @@ func TestParsersDetectExitsZeroWhenNoLabelReportsCandidates(t *testing.T) {
 
 func TestParsersDetectScansCompleteRawLog(t *testing.T) {
 	t.Parallel()
-	repo := t.TempDir()
 	const sentinel = "SENTINELHEAD0001"
 	// The head carries a Go failure and the cargo-test heuristic's summary line;
-	// more than 1 MiB of neutral lines separates them from the EOF failure.
+	// more than 256 KiB (rawevidence.WindowBytes) of neutral lines separates
+	// them from the EOF failure. Full 17-parser matrix coverage lives in
+	// internal/extract.TestDetectParsersScansCompleteInput.
 	head := "--- FAIL: Test" + sentinel + " (0.00s)\ntest result: FAILED. 0 passed; 1 failed\n"
-	filler := strings.Repeat(strings.Repeat("neutral filler ", 64)+"\n", (1<<20)/960+1)
+	filler := strings.Repeat(strings.Repeat("neutral filler ", 64)+"\n", (rawevidence.WindowBytes+8<<10)/960+1)
 	large := head + filler + "--- FAIL: TestTail (0.00s)"
-	writeDetectSample(t, repo, "big.raw.log", large)
-
-	var stdout, stderr bytes.Buffer
-	if exitCode := Main([]string{"--repo", repo, "--json", "parsers", "detect", "big.raw.log"}, &stdout, &stderr); exitCode != 0 {
-		t.Fatalf("exit=%d stderr=%s", exitCode, stderr.String())
-	}
-	var result parsersDetectResult
-	if err := json.Unmarshal(requireObservationJSON(t, stdout.Bytes(), "gaori.parsers-detect/v1")["data"], &result); err != nil {
-		t.Fatal(err)
-	}
-	if result.Truncated || result.ScannedBytes != len(large) || result.TotalBytes != len(large) {
-		t.Fatalf("scan metadata = scanned %d total %d truncated %t, want %d of %d untruncated", result.ScannedBytes, result.TotalBytes, result.Truncated, len(large), len(large))
-	}
-	if got := result.Parsers[candidateIndexByLabel(t, result, "go-test")].Failures; got != 2 {
-		t.Fatalf("go-test candidates = %d, want the head and EOF failures", got)
-	}
-	if !result.Parsers[candidateIndexByLabel(t, result, "cargo-test")].Indicates {
-		t.Fatal("cargo-test heuristic missed its head-only summary line")
+	if len(large) <= rawevidence.WindowBytes {
+		t.Fatalf("large sample is %d bytes, want more than %d bytes", len(large), rawevidence.WindowBytes)
 	}
 
-	stdout.Reset()
-	stderr.Reset()
-	if exitCode := Main([]string{"--repo", repo, "parsers", "detect", "big.raw.log"}, &stdout, &stderr); exitCode != 0 {
-		t.Fatalf("exit=%d stderr=%s", exitCode, stderr.String())
-	}
-	human := stdout.String() + stderr.String()
-	if want := fmt.Sprintf("Scanned %d of %d bytes\n", len(large), len(large)); !strings.Contains(human, want) || strings.Contains(human, "truncated") {
-		t.Fatalf("human output omits %q or mentions truncation: %s", want, human)
-	}
-	if strings.Contains(human, sentinel) {
-		t.Fatalf("human output leaked %q", sentinel)
-	}
-	if _, err := os.Stat(filepath.Join(repo, ".gaori")); !os.IsNotExist(err) {
-		t.Fatalf("detect created .gaori state: %v", err)
-	}
+	t.Run("json", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		writeDetectSample(t, repo, "big.raw.log", large)
+
+		var stdout, stderr bytes.Buffer
+		if exitCode := Main([]string{"--repo", repo, "--json", "parsers", "detect", "big.raw.log"}, &stdout, &stderr); exitCode != 0 {
+			t.Fatalf("exit=%d stderr=%s", exitCode, stderr.String())
+		}
+		var result parsersDetectResult
+		if err := json.Unmarshal(requireObservationJSON(t, stdout.Bytes(), "gaori.parsers-detect/v1")["data"], &result); err != nil {
+			t.Fatal(err)
+		}
+		if result.Truncated || result.ScannedBytes != len(large) || result.TotalBytes != len(large) {
+			t.Fatalf("scan metadata = scanned %d total %d truncated %t, want %d of %d untruncated", result.ScannedBytes, result.TotalBytes, result.Truncated, len(large), len(large))
+		}
+		if got := result.Parsers[candidateIndexByLabel(t, result, "go-test")].Failures; got != 2 {
+			t.Fatalf("go-test candidates = %d, want the head and EOF failures", got)
+		}
+		if !result.Parsers[candidateIndexByLabel(t, result, "cargo-test")].Indicates {
+			t.Fatal("cargo-test heuristic missed its head-only summary line")
+		}
+		if _, err := os.Stat(filepath.Join(repo, ".gaori")); !os.IsNotExist(err) {
+			t.Fatalf("detect created .gaori state: %v", err)
+		}
+	})
+
+	t.Run("human", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		writeDetectSample(t, repo, "big.raw.log", large)
+
+		var stdout, stderr bytes.Buffer
+		if exitCode := Main([]string{"--repo", repo, "parsers", "detect", "big.raw.log"}, &stdout, &stderr); exitCode != 0 {
+			t.Fatalf("exit=%d stderr=%s", exitCode, stderr.String())
+		}
+		human := stdout.String() + stderr.String()
+		if want := fmt.Sprintf("Scanned %d of %d bytes\n", len(large), len(large)); !strings.Contains(human, want) || strings.Contains(human, "truncated") {
+			t.Fatalf("human output omits %q or mentions truncation: %s", want, human)
+		}
+		if strings.Contains(human, sentinel) {
+			t.Fatalf("human output leaked %q", sentinel)
+		}
+		if _, err := os.Stat(filepath.Join(repo, ".gaori")); !os.IsNotExist(err) {
+			t.Fatalf("detect created .gaori state: %v", err)
+		}
+	})
 }
 
 // detectSizeInfo reports a size that differs from the file's content.

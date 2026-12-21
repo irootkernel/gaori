@@ -177,15 +177,23 @@ func TestRulesTestReportsCompleteFixtureResults(t *testing.T) {
 		t.Fatalf("create exit=%d stderr=%s", exitCode, stderr)
 	}
 	// The matching start line is itself a physical line above 1 MiB, placed after
-	// the former 256 KiB boundary; its complete text is the signature.
+	// the former 256 KiB boundary; its complete text is the signature (GAORI-REQ-RQLOG-011).
 	giant := "TypeError: " + strings.Repeat("g", 1<<20)
 	filler := strings.Repeat("x", safety.MaxRegexInputBytes+1)
 	single := filepath.Join(repo, "single.raw.log")
 	if err := os.WriteFile(single, []byte("neutral\n"+filler+"\n"+giant+"\n\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// Mismatch and late overmatch verify >256 KiB complete-input scanning without
+	// repeating the >1 MiB single-line signature buffer; unit tests cover >1 MiB
+	// line matching and overmatch in internal/extract.TestProcessRulesAnalyzesCompleteInput.
+	const lateMismatchSig = "TypeError: late mismatch"
+	mismatch := filepath.Join(repo, "mismatch.raw.log")
+	if err := os.WriteFile(mismatch, []byte("neutral\n"+filler+"\n"+lateMismatchSig+"\n\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	double := filepath.Join(repo, "double.raw.log")
-	if err := os.WriteFile(double, []byte("TypeError: early\n\n"+filler+"\n"+giant+"\n\n"), 0o644); err != nil {
+	if err := os.WriteFile(double, []byte("TypeError: early\n\n"+filler+"\nTypeError: late overmatch\n\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -198,38 +206,47 @@ func TestRulesTestReportsCompleteFixtureResults(t *testing.T) {
 		{name: "pass", log: single, span: "3:4", exit: 0,
 			want:  model.RuleTestResult{ExpectedStartLine: 3, ExpectedEndLine: 4, ActualStartLine: 3, ActualEndLine: 4, FailureCount: 1, Signature: giant, Passed: true},
 			human: fmt.Sprintf("PASS generic-v1 expected=3:4 actual=3:4 signature=%s\n", giant)},
-		{name: "span mismatch", log: single, span: "1:2", exit: int(model.ExitCodeParserError),
-			want:  model.RuleTestResult{ExpectedStartLine: 1, ExpectedEndLine: 2, ActualStartLine: 3, ActualEndLine: 4, FailureCount: 1, Signature: giant},
-			human: fmt.Sprintf("FAIL generic-v1 expected=1:2 actual=3:4 signature=%s\n", giant), stderr: "expected span 1:2, got 3:4"},
+		{name: "span mismatch", log: mismatch, span: "1:2", exit: int(model.ExitCodeParserError),
+			want:  model.RuleTestResult{ExpectedStartLine: 1, ExpectedEndLine: 2, ActualStartLine: 3, ActualEndLine: 4, FailureCount: 1, Signature: lateMismatchSig},
+			human: fmt.Sprintf("FAIL generic-v1 expected=1:2 actual=3:4 signature=%s\n", lateMismatchSig), stderr: "expected span 1:2, got 3:4"},
 		{name: "late second span overmatch", log: double, span: "1:2", exit: int(model.ExitCodeParserError),
 			want:  model.RuleTestResult{ExpectedStartLine: 1, ExpectedEndLine: 2, FailureCount: 2},
 			human: "FAIL generic-v1 expected=1:2 actual=0:0 signature=\n", stderr: "overmatched 2 failure spans"},
 	} {
 		test.want.RuleID, test.want.RawLogPath = "generic-v1", test.log
-		exitCode, stdout, stderr := runRulesCommand("--repo", repo, "--json", "rules", "test", "--rule", "generic-v1", "--log", test.log, "--expect-span", test.span)
-		var got model.RuleTestResult
-		if err := json.Unmarshal([]byte(stdout), &got); err != nil {
-			t.Fatalf("%s: JSON result: %v", test.name, err)
-		}
-		if exitCode != test.exit || got != test.want || !strings.Contains(stderr, test.stderr) {
-			t.Fatalf("%s: exit=%d passed=%t count=%d lines=%d:%d signature bytes=%d stderr=%.200s", test.name, exitCode, got.Passed, got.FailureCount, got.ActualStartLine, got.ActualEndLine, len(got.Signature), stderr)
-		}
-		exitCode, stdout, stderr = runRulesCommand("--repo", repo, "rules", "test", "--rule", "generic-v1", "--log", test.log, "--expect-span", test.span)
-		if exitCode != test.exit || stdout != test.human || !strings.Contains(stderr, test.stderr) {
-			t.Fatalf("%s: human exit=%d stdout bytes=%d (want %d) stderr=%.200s", test.name, exitCode, len(stdout), len(test.human), stderr)
-		}
+		t.Run(test.name+"/json", func(t *testing.T) {
+			t.Parallel()
+			exitCode, stdout, stderr := runRulesCommand("--repo", repo, "--json", "rules", "test", "--rule", "generic-v1", "--log", test.log, "--expect-span", test.span)
+			var got model.RuleTestResult
+			if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+				t.Fatalf("%s: JSON result: %v", test.name, err)
+			}
+			if exitCode != test.exit || got != test.want || !strings.Contains(stderr, test.stderr) {
+				t.Fatalf("%s: exit=%d passed=%t count=%d lines=%d:%d signature bytes=%d stderr=%.200s", test.name, exitCode, got.Passed, got.FailureCount, got.ActualStartLine, got.ActualEndLine, len(got.Signature), stderr)
+			}
+		})
+		t.Run(test.name+"/human", func(t *testing.T) {
+			t.Parallel()
+			exitCode, stdout, stderr := runRulesCommand("--repo", repo, "rules", "test", "--rule", "generic-v1", "--log", test.log, "--expect-span", test.span)
+			if exitCode != test.exit || stdout != test.human || !strings.Contains(stderr, test.stderr) {
+				t.Fatalf("%s: human exit=%d stdout bytes=%d (want %d) stderr=%.200s", test.name, exitCode, len(stdout), len(test.human), stderr)
+			}
+		})
 	}
 
-	rejected := []string{filepath.Join(repo, "missing.raw.log")}
-	if info, err := os.Stat(os.DevNull); err == nil && info.Mode()&os.ModeCharDevice != 0 {
-		rejected = append(rejected, os.DevNull)
-	}
-	for _, log := range rejected {
-		exitCode, stdout, stderr := runRulesCommand("--repo", repo, "--json", "rules", "test", "--rule", "generic-v1", "--log", log, "--expect-span", "1:1")
-		if exitCode != 2 || strings.Contains(stdout, `"passed":true`) || !strings.Contains(stderr, "read raw log") {
-			t.Fatalf("%s: exit=%d stdout=%s stderr=%s", log, exitCode, stdout, stderr)
+	t.Run("rejected", func(t *testing.T) {
+		t.Parallel()
+		rejected := []string{filepath.Join(repo, "missing.raw.log")}
+		if info, err := os.Stat(os.DevNull); err == nil && info.Mode()&os.ModeCharDevice != 0 {
+			rejected = append(rejected, os.DevNull)
 		}
-	}
+		for _, log := range rejected {
+			exitCode, stdout, stderr := runRulesCommand("--repo", repo, "--json", "rules", "test", "--rule", "generic-v1", "--log", log, "--expect-span", "1:1")
+			if exitCode != 2 || strings.Contains(stdout, `"passed":true`) || !strings.Contains(stderr, "read raw log") {
+				t.Fatalf("%s: exit=%d stdout=%s stderr=%s", log, exitCode, stdout, stderr)
+			}
+		}
+	})
 }
 
 func TestRulesProposeAcceptsLargeLegacySource(t *testing.T) {

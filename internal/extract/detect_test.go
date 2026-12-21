@@ -105,10 +105,11 @@ func TestDetectParsersOrderIsDeterministic(t *testing.T) {
 	}
 }
 
-// detectFiller is more than 1 MiB of newline-terminated lines that no parser
-// label or heuristic recognizes, so placing it beside a log moves that log's
-// evidence far outside the former 256 KiB tail without adding any.
-var detectFiller = strings.Repeat(strings.Repeat("neutral filler ", 64)+"\n", (1<<20)/960+1)
+// detectFiller is more than 256 KiB (rawevidence.WindowBytes) of
+// newline-terminated lines that no parser label or heuristic recognizes, so
+// placing it beside a log moves that log's evidence outside the former 256 KiB
+// tail window without adding any.
+var detectFiller = strings.Repeat(strings.Repeat("neutral filler ", 256)+"\n", (rawevidence.WindowBytes+8<<10)/3840+1)
 
 // detectFillerGeneric pins the one fixture whose generic count legitimately
 // changes beside filler. In go-test.raw.log alone, the markers on lines 1 and 3
@@ -125,18 +126,21 @@ var detectFillerGeneric = map[string]int{"go-test": 3}
 // vitest's `^\s*FAIL\s+` need whitespace after a final FAIL.
 func TestDetectParsersScansCompleteInput(t *testing.T) {
 	t.Parallel()
-	if len(detectFiller) <= 1<<20 {
-		t.Fatalf("filler is %d bytes, want more than 1 MiB", len(detectFiller))
+	if len(detectFiller) <= rawevidence.WindowBytes {
+		t.Fatalf("filler is %d bytes, want more than %d bytes", len(detectFiller), rawevidence.WindowBytes)
 	}
-	filler := DetectParsers([]byte(detectFiller))
-	if filler.ScannedBytes != len(detectFiller) {
-		t.Fatalf("filler scanned %d of %d bytes", filler.ScannedBytes, len(detectFiller))
-	}
-	for _, candidate := range filler.Candidates {
-		if candidate.Failures != 0 || candidate.Indicates {
-			t.Fatalf("filler is not neutral for %s: %+v", candidate.Parser, candidate)
+	t.Run("filler-neutral", func(t *testing.T) {
+		t.Parallel()
+		filler := DetectParsers([]byte(detectFiller))
+		if filler.ScannedBytes != len(detectFiller) {
+			t.Fatalf("filler scanned %d of %d bytes", filler.ScannedBytes, len(detectFiller))
 		}
-	}
+		for _, candidate := range filler.Candidates {
+			if candidate.Failures != 0 || candidate.Indicates {
+				t.Fatalf("filler is not neutral for %s: %+v", candidate.Parser, candidate)
+			}
+		}
+	})
 
 	for _, label := range documentedParserLabels {
 		t.Run(label, func(t *testing.T) {
@@ -154,29 +158,32 @@ func TestDetectParsersScansCompleteInput(t *testing.T) {
 				{name: "head", text: fixture + detectFiller, alone: fixture},
 				{name: "eof", text: detectFiller + unterminated, alone: unterminated},
 			} {
-				want := DetectParsers([]byte(position.alone)).Candidates
-				if count, ok := detectFillerGeneric[label]; ok {
-					want[slices.IndexFunc(want, func(c ParserCandidate) bool { return c.Parser == "generic" })].Failures = count
-					slices.SortStableFunc(want, compareParserCandidates)
-				}
-				detection := DetectParsers([]byte(position.text))
-				if detection.ScannedBytes != len(position.text) {
-					t.Fatalf("%s: scanned %d of %d bytes", position.name, detection.ScannedBytes, len(position.text))
-				}
-				if !reflect.DeepEqual(detection.Candidates, want) {
-					t.Fatalf("%s: candidates differ from the fixture alone:\ngot  %v\nwant %v", position.name, detection.Candidates, want)
-				}
-				// The own label agrees with complete-input extraction and the
-				// exported heuristic over the same text.
-				own := detection.Candidates[candidateIndex(t, detection, label)]
-				run := model.RunOutput{Status: model.RunStatusFailed, Metadata: model.RunMetadata{Parser: label}}
-				processed, err := ProcessSnapshot(rawevidence.Snapshot{Text: position.text, TotalBytes: int64(len(position.text))}, run, nil)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if own.Failures != len(processed.Failures) || own.Indicates != ParserIndicatesFailure(label, position.text) {
-					t.Fatalf("%s: %+v disagrees with extraction (%d failures) or its heuristic", position.name, own, len(processed.Failures))
-				}
+				t.Run(position.name, func(t *testing.T) {
+					t.Parallel()
+					want := DetectParsers([]byte(position.alone)).Candidates
+					if count, ok := detectFillerGeneric[label]; ok {
+						want[slices.IndexFunc(want, func(c ParserCandidate) bool { return c.Parser == "generic" })].Failures = count
+						slices.SortStableFunc(want, compareParserCandidates)
+					}
+					detection := DetectParsers([]byte(position.text))
+					if detection.ScannedBytes != len(position.text) {
+						t.Fatalf("%s: scanned %d of %d bytes", position.name, detection.ScannedBytes, len(position.text))
+					}
+					if !reflect.DeepEqual(detection.Candidates, want) {
+						t.Fatalf("%s: candidates differ from the fixture alone:\ngot  %v\nwant %v", position.name, detection.Candidates, want)
+					}
+					// The own label agrees with complete-input extraction and the
+					// exported heuristic over the same text.
+					own := detection.Candidates[candidateIndex(t, detection, label)]
+					run := model.RunOutput{Status: model.RunStatusFailed, Metadata: model.RunMetadata{Parser: label}}
+					processed, err := ProcessSnapshot(rawevidence.Snapshot{Text: position.text, TotalBytes: int64(len(position.text))}, run, nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if own.Failures != len(processed.Failures) || own.Indicates != ParserIndicatesFailure(label, position.text) {
+						t.Fatalf("%s: %+v disagrees with extraction (%d failures) or its heuristic", position.name, own, len(processed.Failures))
+					}
+				})
 			}
 		})
 	}

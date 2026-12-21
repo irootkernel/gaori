@@ -176,9 +176,12 @@ artifacts may remain from an older attempt.
 `TestSummarizeImportOutputBoundaries`, `TestSummarizeImportFailuresDoNotPublish`
 and `TestSummarizeInferenceUsesOwnedImport` pin containment, failure closure,
 descriptor cleanup and the single source-open contract.
-`TestSummarizeIntegratedInferenceMatchesLegacy` compares all registry labels
-through the importer against capped legacy fixtures, including early/late
-signals, long whitespace, ANSI and split reads. The whole-log `RawLogBytes`
+`internal/extract.TestBoundedInferenceDifferential` compares all 17 registry labels
+against capped legacy fixtures in memory, including early/late signals, `64 KiB`
+long whitespace, ANSI, split UTF-8+ANSI, and chunk-width partitions (`32,765`
+bytes), while `TestSummarizeIntegratedInferenceMatchesLegacy` verifies four
+representative parser families (`generic`, `vitest`, `go-test`, `patrol`) through
+the file importer and atomic artifact publication path. The whole-log `RawLogBytes`
 field and production `extract.Process` and `artifacts.WriteRawLog` adapters
 have been removed. Extraction fixtures adapt to snapshots only in test code;
 the old CLI inference function remains a capped test oracle. Since FLOG-010,

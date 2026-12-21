@@ -120,26 +120,32 @@ func TestGoParentSuppressionMatchesLegacy(t *testing.T) {
 		{"x/y", "x/z"},
 		{"dup/a", "dup", "dup", "dup/a"},
 	}
-	for _, names := range small {
-		input := namedFailures(names...)
-		if got, want := removeGoParentFailures(input), legacyRemoveGoParentFailures(input); !reflect.DeepEqual(got, want) {
-			t.Fatalf("names %q: got %q, legacy %q", names, testNames(got), testNames(want))
-		}
-	}
-	for _, n := range []int{4096, 16384} {
-		all, kept := denseGoNames(n)
-		if len(all) != n {
-			t.Fatalf("generator produced %d candidates, want %d", len(all), n)
-		}
-		got := removeGoParentFailures(namedFailures(all...))
-		if !reflect.DeepEqual(testNames(got), kept) {
-			t.Fatalf("n=%d: kept %d names, want %d", n, len(got), len(kept))
-		}
-		if n == 4096 {
-			if want := legacyRemoveGoParentFailures(namedFailures(all...)); !reflect.DeepEqual(got, want) {
-				t.Fatalf("n=%d differs from legacy helper", n)
+	t.Run("small", func(t *testing.T) {
+		t.Parallel()
+		for _, names := range small {
+			input := namedFailures(names...)
+			if got, want := removeGoParentFailures(input), legacyRemoveGoParentFailures(input); !reflect.DeepEqual(got, want) {
+				t.Fatalf("names %q: got %q, legacy %q", names, testNames(got), testNames(want))
 			}
 		}
+	})
+	for _, n := range []int{4096, 16384} {
+		t.Run(fmt.Sprintf("dense-%d", n), func(t *testing.T) {
+			t.Parallel()
+			all, kept := denseGoNames(n)
+			if len(all) != n {
+				t.Fatalf("generator produced %d candidates, want %d", len(all), n)
+			}
+			got := removeGoParentFailures(namedFailures(all...))
+			if !reflect.DeepEqual(testNames(got), kept) {
+				t.Fatalf("n=%d: kept %d names, want %d", n, len(got), len(kept))
+			}
+			if n == 4096 {
+				if want := legacyRemoveGoParentFailures(namedFailures(all...)); !reflect.DeepEqual(got, want) {
+					t.Fatalf("n=%d differs from legacy helper", n)
+				}
+			}
+		})
 	}
 }
 
@@ -173,23 +179,29 @@ func TestCargoNameMembershipMatchesLegacy(t *testing.T) {
 		"error[E0425]: cannot find value\n  --> src/lib.rs:3:9\nthread 'b' panicked at src/lib.rs:5:6:\n---- b stdout ----\nthread 'b' panicked at src/lib.rs:7:8:\n",
 		string(readFixture(t, "cargo-test.raw.log")),
 	}
-	for _, text := range small {
-		lines := buildLineIndex(text, 0, 0)
-		if got, want := cargoTestFailures(lines, text), legacyCargoTestFailures(lines, text); !reflect.DeepEqual(got, want) {
-			t.Fatalf("input %q: got %q, legacy %q", text, testNames(got), testNames(want))
-		}
-	}
-	for _, n := range []int{4096, 16384} {
-		text, kept := denseCargoLog(n)
-		lines := buildLineIndex(text, 0, 0)
-		got := cargoTestFailures(lines, text)
-		if !reflect.DeepEqual(testNames(got), kept) {
-			t.Fatalf("n=%d: kept %d names, want %d", n, len(got), len(kept))
-		}
-		if n == 4096 {
-			if want := legacyCargoTestFailures(lines, text); !reflect.DeepEqual(got, want) {
-				t.Fatalf("n=%d differs from legacy parser", n)
+	t.Run("small", func(t *testing.T) {
+		t.Parallel()
+		for _, text := range small {
+			lines := buildLineIndex(text, 0, 0)
+			if got, want := cargoTestFailures(lines, text), legacyCargoTestFailures(lines, text); !reflect.DeepEqual(got, want) {
+				t.Fatalf("input %q: got %q, legacy %q", text, testNames(got), testNames(want))
 			}
 		}
+	})
+	for _, n := range []int{4096, 16384} {
+		t.Run(fmt.Sprintf("dense-%d", n), func(t *testing.T) {
+			t.Parallel()
+			text, kept := denseCargoLog(n)
+			lines := buildLineIndex(text, 0, 0)
+			got := cargoTestFailures(lines, text)
+			if !reflect.DeepEqual(testNames(got), kept) {
+				t.Fatalf("n=%d: kept %d names, want %d", n, len(got), len(kept))
+			}
+			if n == 4096 {
+				if want := legacyCargoTestFailures(lines, text); !reflect.DeepEqual(got, want) {
+					t.Fatalf("n=%d differs from legacy parser", n)
+				}
+			}
+		})
 	}
 }

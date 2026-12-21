@@ -502,8 +502,8 @@ func TestLargeSummarizeAnalyzesCompleteLog(t *testing.T) {
 	}
 }
 
-// largeSummarizeFiller repeats internal/extract's detectFiller: more than 1 MiB
-// of newline-terminated text that no registered parser or heuristic recognizes.
+// largeSummarizeFiller provides more than 1 MiB of newline-terminated neutral
+// text using the same line pattern as internal/extract's detectFiller.
 var largeSummarizeFiller = strings.Repeat(strings.Repeat("neutral filler ", 64)+"\n", (1<<20)/960+1)
 
 type failureTuple struct {
@@ -520,8 +520,8 @@ func failureTuples(failures []model.Failure) []failureTuple {
 }
 
 // TestLargeSummarizeEveryRegisteredParser places every label's own fixture
-// before and after more than 1 MiB of neutral filler, in the construction
-// TestDetectParsersScansCompleteInput proves count-neutral. Summarize must
+// before and after more than 1 MiB of neutral filler (using the same neutral
+// line pattern verified by TestDetectParsersScansCompleteInput). Summarize must
 // equal complete in-memory extraction of the same bytes and keep the evidence of
 // the fixture alone, so neither the head nor the EOF signal is lost.
 func TestLargeSummarizeEveryRegisteredParser(t *testing.T) {

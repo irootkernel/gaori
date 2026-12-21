@@ -281,33 +281,39 @@ func TestProcessRulesAnalyzesCompleteInput(t *testing.T) {
 			{name: "late", head: "neutral\n", tail: late, signatures: []string{"TypeError: late"}},
 			{name: "early and late second span", head: early, tail: late, signatures: []string{"TypeError: early", "TypeError: late"}},
 		} {
-			raw := sizedRulesInput(size, test.head, test.tail)
-			if len(raw) != size {
-				t.Fatalf("fixture size = %d, want %d", len(raw), size)
-			}
-			processed, err := ProcessRules(raw, model.RunOutput{Status: model.RunStatusFailed}, []model.Rule{rule})
-			if err != nil {
-				t.Fatalf("size %d %s: ProcessRules failed: %v", size, test.name, err)
-			}
-			if len(processed.Failures) != len(test.signatures) {
-				t.Fatalf("size %d %s: failures = %d, want %d", size, test.name, len(processed.Failures), len(test.signatures))
-			}
-			for i, want := range test.signatures {
-				failure := processed.Failures[i]
-				start := bytes.Index(raw, []byte(want))
-				if failure.Signature != want || failure.RawSpan.StartByte != start || failure.RawSpan.StartLine != bytes.Count(raw[:start], []byte{'\n'})+1 {
-					t.Fatalf("size %d %s: failure %d = %+v, want %q at byte %d", size, test.name, i, failure, want, start)
+			t.Run(fmt.Sprintf("%d/%s", size, test.name), func(t *testing.T) {
+				t.Parallel()
+				raw := sizedRulesInput(size, test.head, test.tail)
+				if len(raw) != size {
+					t.Fatalf("fixture size = %d, want %d", len(raw), size)
 				}
-			}
+				processed, err := ProcessRules(raw, model.RunOutput{Status: model.RunStatusFailed}, []model.Rule{rule})
+				if err != nil {
+					t.Fatalf("size %d %s: ProcessRules failed: %v", size, test.name, err)
+				}
+				if len(processed.Failures) != len(test.signatures) {
+					t.Fatalf("size %d %s: failures = %d, want %d", size, test.name, len(processed.Failures), len(test.signatures))
+				}
+				for i, want := range test.signatures {
+					failure := processed.Failures[i]
+					start := bytes.Index(raw, []byte(want))
+					if failure.Signature != want || failure.RawSpan.StartByte != start || failure.RawSpan.StartLine != bytes.Count(raw[:start], []byte{'\n'})+1 {
+						t.Fatalf("size %d %s: failure %d = %+v, want %q at byte %d", size, test.name, i, failure, want, start)
+					}
+				}
+			})
 		}
 	}
 
-	giant := "TypeError: " + strings.Repeat("g", 1<<20)
-	raw := []byte("neutral\n" + giant + "\n\n")
-	processed, err := ProcessRules(raw, model.RunOutput{Status: model.RunStatusFailed}, []model.Rule{rule})
-	if err != nil || len(processed.Failures) != 1 || processed.Failures[0].Signature != giant || processed.Failures[0].RawSpan.StartLine != 2 {
-		t.Fatalf("giant signature: failures=%d err=%v", len(processed.Failures), err)
-	}
+	t.Run("giant-single-line", func(t *testing.T) {
+		t.Parallel()
+		giant := "TypeError: " + strings.Repeat("g", 1<<20)
+		raw := []byte("neutral\n" + giant + "\n\n")
+		processed, err := ProcessRules(raw, model.RunOutput{Status: model.RunStatusFailed}, []model.Rule{rule})
+		if err != nil || len(processed.Failures) != 1 || processed.Failures[0].Signature != giant || processed.Failures[0].RawSpan.StartLine != 2 {
+			t.Fatalf("giant signature: failures=%d err=%v", len(processed.Failures), err)
+		}
+	})
 }
 
 func TestProcessRuleAssistedExtraction(t *testing.T) {

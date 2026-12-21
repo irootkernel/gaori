@@ -19,8 +19,10 @@ import (
 )
 
 func TestSummarizePreservesSourceAliases(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"same-file", "hard-link", "source-symlink", "destination-symlink"} {
 		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
 			repo := t.TempDir()
 			paths, err := artifacts.PreparePaths(repo, "", "alias", "input")
 			if err != nil {
