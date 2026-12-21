@@ -13,7 +13,7 @@ Add a `TODO-*.md` candidate only when the proposed work is epic-sized and has no
 ## Adopted active-epic dossiers
 
 - [`AQADP`](TODO-AQADP.md) — current cross-task guidance for the deferred qualification and downstream-adoption epic.
-- [`CTXRF`](TODO-CTXRF.md) — active correlation context refs dossier (`CTXRF-001` delivered in source under accepted `ADR-0026`; `CTXRF-002` planned).
+- [`CTXRF`](TODO-CTXRF.md) — active correlation context refs dossier (`CTXRF-001` and `CTXRF-002` delivered in source under accepted `ADR-0026`; awaiting whole-epic validation and closeout).
 
 Each dossier identifies its roadmap epic and owns its goal, scope, approach, task objectives, required and prohibited actions, and acceptance. On epic closeout, promote durable information to its canonical role owner, remove the dossier from this index, delete the dossier, and replace the roadmap `Detailed SOT` link with `Canonical Outcomes` links.
 

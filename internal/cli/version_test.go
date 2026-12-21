@@ -57,8 +57,8 @@ func TestVersionJSONOutput(t *testing.T) {
 		t.Fatalf("exitCode = %d, want 0", exitCode)
 	}
 
-	payload := requireJSONFields(t, stdout.Bytes(), "name", "version", "read_schemas", "errors")
-	if string(payload["name"]) != `"gaori"` || string(payload["version"]) != `"v1.2.3"` {
+	payload := requireJSONFields(t, stdout.Bytes(), "name", "version", "capabilities", "read_schemas", "errors")
+	if string(payload["name"]) != `"gaori"` || string(payload["version"]) != `"v1.2.3"` || string(payload["capabilities"]) != `["context_refs"]` {
 		t.Fatalf("unexpected version handshake: %s", &stdout)
 	}
 	var schemas []json.RawMessage
@@ -143,8 +143,8 @@ func TestVersionPrefixesAndJSONFields(t *testing.T) {
 				}
 				want := "v" + strings.TrimPrefix(version, "v")
 				if args[len(args)-1] == "--json" {
-					payload := requireJSONFields(t, stdout.Bytes(), "name", "version", "read_schemas", "errors")
-					if string(payload["name"]) != `"gaori"` || string(payload["version"]) != strconv.Quote(want) {
+					payload := requireJSONFields(t, stdout.Bytes(), "name", "version", "capabilities", "read_schemas", "errors")
+					if string(payload["name"]) != `"gaori"` || string(payload["version"]) != strconv.Quote(want) || string(payload["capabilities"]) != `["context_refs"]` {
 						t.Fatalf("unexpected identity: %s", &stdout)
 					}
 				} else if stdout.String() != "gaori "+want+"\n" {

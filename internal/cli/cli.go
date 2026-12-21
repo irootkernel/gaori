@@ -304,7 +304,7 @@ func commandOptionNeedsValue(arg string, remaining []string) bool {
 	case "runs show":
 		return trimmed == "attempt-id"
 	case "runs list":
-		return trimmed == "tag" || trimmed == "scope" || trimmed == "status" || trimmed == "limit" || trimmed == "cursor"
+		return trimmed == "tag" || trimmed == "scope" || trimmed == "status" || trimmed == "context-ref" || trimmed == "limit" || trimmed == "cursor"
 	case "runs stats":
 		return trimmed == "git-revision" || trimmed == "limit"
 	case "runs estimate":
@@ -1184,8 +1184,9 @@ func writeVersion(w io.Writer, info BuildInfo, jsonMode bool) {
 	version := info.displayVersion()
 	if jsonMode {
 		_ = json.NewEncoder(w).Encode(versionOutput{
-			Name:    info.Name,
-			Version: version,
+			Name:         info.Name,
+			Version:      version,
+			Capabilities: []string{"context_refs"},
 			ReadSchemas: []readSchemaEntry{
 				{Command: "config check", Schema: configCheckObservationSchema, Target: "repo", Remote: true, LocalFlags: []string{"--config", "--sample"}},
 				{Command: "excerpt", Schema: excerptObservationSchema, Target: "repo", Remote: true, LocalFlags: []string{"--summary"}, LocalEffects: []string{"lock"}},

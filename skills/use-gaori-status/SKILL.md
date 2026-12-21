@@ -60,7 +60,7 @@ to recover an invocation after disconnect.
 
 ## Decode CLI JSON
 
-On AGY, Claude Code, Codex, and ZCode, use the selected CLI binary's `version --json` handshake. The admitted `(command, schema)` pairs are the intersection of its `read_schemas` and this command table. A binary without `read_schemas` admits no envelopes.
+On AGY, Claude Code, Codex, and ZCode, use the selected CLI binary's `version --json` handshake (which may also advertise `"capabilities": ["context_refs"]`; correlation context refs never alter `runs stats` or `runs estimate` calculations). The admitted `(command, schema)` pairs are the intersection of its `read_schemas` and this command table. A binary without `read_schemas` admits no envelopes.
 
 | Command | Envelope schema | Flat schema |
 | --- | --- | --- |

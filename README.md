@@ -65,7 +65,7 @@ Projects that pin a local Gaori toolchain can install the versioned binary at `~
 VERSION=0.1.20 make install-toolchain
 ```
 
-`gaori version` and `gaori --version` print `gaori v<version>`. Starting with the CLI observation cutover in this source tree, both JSON forms report `name`, the single-`v` `version`, all nine observation `read_schemas`, and the 14 typed `errors`. Check the process exit before decoding and read successful observation payloads from `data`. Observation failures return `gaori.error/v1` on stdout and diagnostics on stderr. See the [CLI observation contract](docs/user-interface.md#json-observation).
+`gaori version` and `gaori --version` print `gaori v<version>`. Starting with the CLI observation cutover and correlation context refs in this source tree, both JSON forms report `name`, the single-`v` `version`, `capabilities` (`["context_refs"]`), all nine observation `read_schemas`, and the 14 typed `errors`. Check the process exit before decoding and read successful observation payloads from `data`. Observation failures return `gaori.error/v1` on stdout and diagnostics on stderr. See the [CLI observation contract](docs/user-interface.md#json-observation).
 
 ## Optional: configure an AI coding agent
 
@@ -345,7 +345,7 @@ gaori --json runs list --scope scoped --run-id parent-run-001
 gaori runs list --scope all --include-running
 ```
 
-Default `runs list` reports completed standalone evidence in pages of 20. Use `--limit <1..50>` to size a page. JSON uses `gaori.runs-list/v1` with rows in `data.runs`. Continue with `--cursor <token>` from `page.next_cursor` and the same selectors until the cursor is `null`. Human output prints the continuation when another page exists. `--run-id` requires explicit `scoped` or `all` scope. Marker rows have `status: null` and liveness `running`, `abandoned`, or `unknown`. Use MCP `await_run` or the CLI process handle for completion.
+Default `runs list` reports completed standalone evidence in pages of 20. Use `--limit <1..50>` to size a page. JSON uses `gaori.runs-list/v1` with rows in `data.runs` (including bounded `run_ref` and recorded `context_refs` when present). Continue with `--cursor <token>` from `page.next_cursor` and the same selectors (including optional single `--context-ref <ref>` exact-match filtering) until the cursor is `null`. Human output prints the continuation when another page exists. `--run-id` requires explicit `scoped` or `all` scope. Marker rows have `status: null` and liveness `running`, `abandoned`, or `unknown`. Use MCP `await_run` or the CLI process handle for completion.
 
 Use `gaori --json excerpt <native-id> <failure-id>` for digest-verified evidence or `gaori --json excerpt --summary <summary.json> <failure-id>` for a bounded local path. Both use `gaori.excerpt/v1`. The excerpt content is in `data.content`.
 

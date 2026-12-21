@@ -78,7 +78,7 @@ func TestBinaryVersionHandshake(t *testing.T) {
 		`{"command":"runs list","schema":"gaori.runs-list/v1","target":"repo","remote":true,"local_effects":["lock"]},` +
 		`{"command":"runs show","schema":"gaori.runs-show/v1","target":"repo","remote":true,"local_effects":["lock"]},` +
 		`{"command":"runs stats","schema":"gaori.runs-stats/v1","target":"repo","remote":true,"local_flags":["--config"]}]`
-	if len(fields) != 4 || string(fields["name"]) != `"gaori"` || string(fields["version"]) != strconv.Quote(version) || string(fields["read_schemas"]) != schemas {
+	if len(fields) != 5 || string(fields["name"]) != `"gaori"` || string(fields["version"]) != strconv.Quote(version) || string(fields["capabilities"]) != `["context_refs"]` || string(fields["read_schemas"]) != schemas {
 		t.Fatalf("unexpected version handshake: %s", jsonOutput)
 	}
 	var entries []struct {

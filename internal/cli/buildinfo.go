@@ -19,10 +19,11 @@ type BuildInfo struct {
 }
 
 type versionOutput struct {
-	Name        string                  `json:"name"`
-	Version     string                  `json:"version"`
-	ReadSchemas []readSchemaEntry       `json:"read_schemas"`
-	Errors      []observationErrorEntry `json:"errors"`
+	Name         string                  `json:"name"`
+	Version      string                  `json:"version"`
+	Capabilities []string                `json:"capabilities,omitempty"`
+	ReadSchemas  []readSchemaEntry       `json:"read_schemas"`
+	Errors       []observationErrorEntry `json:"errors"`
 }
 
 type readSchemaEntry struct {

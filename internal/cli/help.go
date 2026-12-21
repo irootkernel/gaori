@@ -99,7 +99,7 @@ Use "gaori help <command>" for command details.
 	"version": `Usage: gaori version [--json]
 
 Show the selected Gaori binary name and v-prefixed semantic version.
-JSON output also includes read_schemas and errors for nine observation schemas.
+JSON output also includes capabilities, read_schemas and errors for nine observation schemas.
 `,
 	"run": `Usage:
   gaori run <command-id> [--context-ref <ref> ...]
@@ -144,10 +144,11 @@ Report completed standalone evidence by default, newest first. Select scoped
 or all evidence with --scope. --run-id requires explicit scoped or all scope
 and restricts the scoped portion. --include-running adds cockpit marker
 observations. --status matches terminal rows: passed, failed, timed_out,
-killed, or internal_error. Page size defaults to 20 and accepts 1 through 50.
-Use --cursor <token> with the same selectors to continue.
-JSON uses gaori.runs-list/v1 with data and page.next_cursor. Reads no raw logs
-and creates no artifacts.
+killed, or internal_error. --context-ref matches one exact recorded ref
+(single flag, config-free syntax check).
+Page size defaults to 20 and accepts 1 through 50. Use --cursor <token> with
+the same selectors to continue. JSON uses gaori.runs-list/v1 with data and
+page.next_cursor. Reads no raw logs and creates no artifacts.
 `,
 	"runs show": `Usage: gaori runs show [--attempt-id <uuid>] <native-id>
 

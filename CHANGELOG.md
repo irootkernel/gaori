@@ -8,6 +8,7 @@ This file records concise shipped outcomes and the planned next stable release. 
 
 - Accept repeatable `--context-ref <ref>` on CLI `run` and `summarize`, read CLI-only ambient `AQUARIUM_CONTEXT` (`{"v":1,"refs":[...]}` up to 4,096 bytes), and accept optional per-start `context_refs` on MCP `start_configured_run` and `start_ad_hoc_run` while `gaori mcp` ignores `AQUARIUM_CONTEXT` and strips it from spawned child commands (`ADR-0026`).
 - Store up to 16 validated opaque `context_refs` only in `status.json` (outside `status_hash` inputs) and `<command-id>.running.json` using a 72 KiB status/marker cap (`64 KiB` + `8 KiB` additive allowance), keeping `summary.json`, `summary_sha256`, and the 64 KiB summary evidence budget strictly invariant.
+- Add single-flag, config-free `runs list --context-ref <ref>` exact-match filtering (bound into keyset `--cursor` continuation across scopes and `--include-running`), surface recorded `context_refs` and bounded self `run_ref` (`aq:gaori:run:<native-id>` when `<= 187` bytes, omitted when `> 187` bytes) in `runs list` and `runs show`, advertise `"capabilities": ["context_refs"]` in `version --json` and `--version --json`, and synchronize the `use-gaori` and `use-gaori-status` skills.
 
 ### Changed
 

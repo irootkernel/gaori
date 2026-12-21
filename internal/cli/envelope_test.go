@@ -83,7 +83,7 @@ func TestObservationError(t *testing.T) {
 	info := BuildInfo{Name: "gaori", Version: "v1.2.3"}
 	var handshake bytes.Buffer
 	writeVersion(&handshake, info, true)
-	fields := requireJSONFields(t, handshake.Bytes(), "name", "version", "read_schemas", "errors")
+	fields := requireJSONFields(t, handshake.Bytes(), "name", "version", "capabilities", "read_schemas", "errors")
 	var entries []observationErrorEntry
 	if err := json.Unmarshal(fields["errors"], &entries); err != nil {
 		t.Fatal(err)

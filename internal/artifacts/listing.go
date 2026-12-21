@@ -198,6 +198,7 @@ type ListSelectors struct {
 	RunID          *string
 	Tags           []string
 	Status         model.RunStatus
+	ContextRef     string
 	IncludeRunning bool
 }
 
@@ -211,6 +212,7 @@ type ObservedListing struct {
 	StartedAt                   *time.Time
 	GitRevision                 string
 	GitDirty                    *bool
+	ContextRefs                 []string
 	key                         listSortKey
 }
 
@@ -227,6 +229,7 @@ type listSelectorKey struct {
 	RunID          string          `json:"run_id"`
 	Tags           []string        `json:"tags"`
 	Status         model.RunStatus `json:"status"`
+	ContextRef     string          `json:"context_ref,omitempty"`
 	IncludeRunning bool            `json:"include_running"`
 }
 
@@ -258,6 +261,12 @@ func normalizeListSelectors(selectors ListSelectors) (listSelectorKey, error) {
 		if err != nil {
 			return key, fmt.Errorf("%w: %w", ObservationInvalidArguments, err)
 		}
+	}
+	if selectors.ContextRef != "" {
+		if err := safety.ValidateContextRef(selectors.ContextRef); err != nil {
+			return key, fmt.Errorf("%w: %w", ObservationInvalidArguments, err)
+		}
+		key.ContextRef = selectors.ContextRef
 	}
 	return key, nil
 }
@@ -425,6 +434,9 @@ func (selectors listSelectorKey) matches(row ObservedListing) bool {
 			return false
 		}
 	}
+	if selectors.ContextRef != "" && !slices.Contains(row.ContextRefs, selectors.ContextRef) {
+		return false
+	}
 	return true
 }
 
@@ -459,6 +471,11 @@ func readListingSlot(repoRoot string, root *os.Root, stem string, row *ObservedL
 		}
 		row.CommandID, row.Tags, row.AttemptID = status.CommandID, status.Tags, status.AttemptID
 		row.GitRevision, row.GitDirty = status.GitRevision, status.GitDirty
+		if len(status.ContextRefs) > 0 {
+			row.ContextRefs = slices.Clone(status.ContextRefs)
+		} else {
+			row.ContextRefs = nil
+		}
 		row.Terminal = &RunListing{
 			RunDir: row.RunDir, CommandID: status.CommandID, Tags: status.Tags, Status: status.Status,
 			ExitCode: status.ExitCode, ExtractorStatus: status.ExtractorStatus, FailureCount: len(status.FailureSignatures), UpdatedAt: status.UpdatedAt,
@@ -468,6 +485,11 @@ func readListingSlot(repoRoot string, root *os.Root, stem string, row *ObservedL
 	} else if marker != nil {
 		row.CommandID, row.Tags, row.AttemptID = marker.CommandID, marker.Tags, marker.AttemptID
 		row.GitRevision, row.GitDirty = marker.GitRevision, marker.GitDirty
+		if len(marker.ContextRefs) > 0 {
+			row.ContextRefs = slices.Clone(marker.ContextRefs)
+		} else {
+			row.ContextRefs = nil
+		}
 		row.StartedAt, row.Liveness = &marker.StartedAt, observationLiveness(lock)
 	}
 	return nil

@@ -219,7 +219,7 @@ func TestConfiguredRunAndExcerpt(t *testing.T) {
 	if err := json.Unmarshal(listing["runs"], &rows); err != nil || len(rows) != 1 {
 		t.Fatalf("expected one run row, got %d: %v", len(rows), err)
 	}
-	assertKeys(rows[0], "attempt_id", "command_id", "exit_code", "extractor_status", "failure_count", "liveness", "native_id", "run_dir", "run_id", "scope", "status", "status_json",
+	assertKeys(rows[0], "attempt_id", "command_id", "exit_code", "extractor_status", "failure_count", "liveness", "native_id", "run_dir", "run_id", "run_ref", "scope", "status", "status_json",
 		"summary_json", "summary_markdown", "tags", "updated_at")
 	assertKeys(readJSONOutput(excerptObservationSchema, "excerpt", "--summary", summaryJSONPath, "F001"), "content", "excerpt_path", "failure_id")
 }

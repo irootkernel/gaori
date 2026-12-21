@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"slices"
 	"time"
 
 	"github.com/irootkernel/gaori/internal/artifacts"
@@ -142,6 +143,7 @@ func observationCodeForExit(err error, configError string) string {
 
 type runObservationData struct {
 	NativeID    string           `json:"native_id"`
+	RunRef      string           `json:"run_ref,omitempty"`
 	Scope       string           `json:"scope"`
 	RunID       *string          `json:"run_id"`
 	CommandID   string           `json:"command_id"`
@@ -152,6 +154,7 @@ type runObservationData struct {
 	StartedAt   time.Time        `json:"started_at"`
 	GitRevision string           `json:"git_revision,omitempty"`
 	GitDirty    *bool            `json:"git_dirty,omitempty"`
+	ContextRefs []string         `json:"context_refs,omitempty"`
 	Failures    []model.Failure  `json:"failures"`
 }
 
@@ -176,8 +179,9 @@ type markerObservationData struct {
 }
 
 func runsShowData(run artifacts.ObservedRun) any {
+	runRef, _ := artifacts.SelfRunRef(run.NativeID)
 	base := runObservationData{
-		NativeID: run.NativeID, Scope: run.Scope, AttemptID: run.AttemptID(), Failures: []model.Failure{},
+		NativeID: run.NativeID, RunRef: runRef, Scope: run.Scope, AttemptID: run.AttemptID(), Failures: []model.Failure{},
 	}
 	if run.RunID != "" {
 		base.RunID = &run.RunID
@@ -186,11 +190,17 @@ func runsShowData(run artifacts.ObservedRun) any {
 		marker := run.Marker
 		base.CommandID, base.Tags, base.Liveness, base.StartedAt = marker.CommandID, marker.Tags, &run.Liveness, marker.StartedAt
 		base.GitRevision, base.GitDirty = marker.GitRevision, marker.GitDirty
+		if len(marker.ContextRefs) > 0 {
+			base.ContextRefs = slices.Clone(marker.ContextRefs)
+		}
 		return markerObservationData{runObservationData: base, Mode: marker.Mode, TimeoutSec: marker.TimeoutSec}
 	}
 	status, summary := run.Status, run.Summary
 	base.CommandID, base.Tags, base.Status, base.StartedAt = status.CommandID, status.Tags, &status.Status, summary.StartedAt
 	base.GitRevision, base.GitDirty = status.GitRevision, status.GitDirty
+	if len(status.ContextRefs) > 0 {
+		base.ContextRefs = slices.Clone(status.ContextRefs)
+	}
 	if summary.Failures != nil {
 		base.Failures = summary.Failures
 	}

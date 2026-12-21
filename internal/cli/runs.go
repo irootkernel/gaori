@@ -16,7 +16,7 @@ import (
 )
 
 const runsUsage = "usage: gaori runs <list|show|stats|estimate>"
-const runsListOptionsUsage = " [--scope standalone|scoped|all] [--run-id <id>] [--include-running] [--tag <tag> ...] [--status <status>] [--limit <1..50>] [--cursor <token>]"
+const runsListOptionsUsage = " [--scope standalone|scoped|all] [--run-id <id>] [--include-running] [--tag <tag> ...] [--status <status>] [--context-ref <ref>] [--limit <1..50>] [--cursor <token>]"
 const runsListUsage = "usage: gaori runs list" + runsListOptionsUsage
 const runsStatsUsage = "usage: gaori runs stats <command-id> [--git-revision <full-object-id>] [--include-dirty] [--limit <1..50>]"
 const runsEstimateUsage = "usage: gaori runs estimate <command-id> --elapsed-ms <1..86400000> [--git-revision <full-object-id>] [--include-dirty] [--limit <1..50>]"
@@ -50,6 +50,27 @@ func runsCommand(opts globalOptions, args []string, stdout, stderr io.Writer, in
 	}
 }
 
+type singleContextRef struct {
+	value string
+	set   bool
+}
+
+func (ref *singleContextRef) String() string {
+	return ref.value
+}
+
+func (ref *singleContextRef) Set(value string) error {
+	if ref.set {
+		return errors.New("--context-ref may be specified only once")
+	}
+	if value == "" {
+		return errors.New("--context-ref requires a non-empty value")
+	}
+	ref.value = value
+	ref.set = true
+	return nil
+}
+
 func runsListCommand(opts globalOptions, args []string, stdout, stderr io.Writer, info BuildInfo) int {
 	if opts.configSet || opts.outputDirSet || opts.OutputDir != "" || opts.ConfigPath != "" {
 		return writeObservationFailureCode(opts, stdout, stderr, info, "invalid_arguments", errors.New("runs list does not support --config or --output-dir"))
@@ -58,6 +79,7 @@ func runsListCommand(opts globalOptions, args []string, stdout, stderr io.Writer
 	fs := flag.NewFlagSet("runs list", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var tags stringList
+	var contextRef singleContextRef
 	var scope, status, cursor string
 	var includeRunning bool
 	var limit int
@@ -65,6 +87,7 @@ func runsListCommand(opts globalOptions, args []string, stdout, stderr io.Writer
 	fs.BoolVar(&includeRunning, "include-running", false, "include non-terminal observation markers")
 	fs.Var(&tags, "tag", "tag (repeatable)")
 	fs.StringVar(&status, "status", "", "status")
+	fs.Var(&contextRef, "context-ref", "correlation context ref")
 	fs.IntVar(&limit, "limit", artifacts.DefaultListPageLimit, "maximum runs to report")
 	fs.StringVar(&cursor, "cursor", "", "continue after this cursor")
 	if err := fs.Parse(args); err != nil {
@@ -73,7 +96,7 @@ func runsListCommand(opts globalOptions, args []string, stdout, stderr io.Writer
 	if len(fs.Args()) != 0 {
 		return writeObservationFailureCode(opts, stdout, stderr, info, "invalid_arguments", errors.New(runsListUsage))
 	}
-	query := artifacts.ListSelectors{Tags: tags, Status: model.RunStatus(status), IncludeRunning: includeRunning}
+	query := artifacts.ListSelectors{Tags: tags, Status: model.RunStatus(status), ContextRef: contextRef.value, IncludeRunning: includeRunning}
 	if opts.runIDSet || opts.RunID != "" {
 		query.RunID = &opts.RunID
 	}
@@ -105,11 +128,13 @@ type observedRunsListRow struct {
 	Scope           artifacts.ListScope    `json:"scope"`
 	RunID           *string                `json:"run_id"`
 	NativeID        string                 `json:"native_id"`
+	RunRef          string                 `json:"run_ref,omitempty"`
 	Liveness        *string                `json:"liveness"`
 	AttemptID       string                 `json:"attempt_id,omitempty"`
 	StartedAt       *time.Time             `json:"started_at,omitempty"`
 	GitRevision     string                 `json:"git_revision,omitempty"`
 	GitDirty        *bool                  `json:"git_dirty,omitempty"`
+	ContextRefs     []string               `json:"context_refs,omitempty"`
 }
 
 func observedRunsList(opts globalOptions, selectors artifacts.ListSelectors, limit *int, cursor *string, stdout, stderr io.Writer, info BuildInfo) int {
@@ -127,9 +152,14 @@ func observedRunsList(opts globalOptions, selectors artifacts.ListSelectors, lim
 	if opts.JSON {
 		result := runsListResult{Runs: make([]observedRunsListRow, 0, len(listed.Runs)), SkippedRuns: listed.SkippedRuns}
 		for _, run := range listed.Runs {
+			runRef, _ := artifacts.SelfRunRef(run.NativeID)
+			var contextRefs []string
+			if len(run.ContextRefs) > 0 {
+				contextRefs = slices.Clone(run.ContextRefs)
+			}
 			row := observedRunsListRow{RunDir: run.RunDir, CommandID: run.CommandID, Tags: run.Tags,
-				Scope: run.Scope, RunID: run.RunID, NativeID: run.NativeID, AttemptID: run.AttemptID, StartedAt: run.StartedAt,
-				GitRevision: run.GitRevision, GitDirty: run.GitDirty}
+				Scope: run.Scope, RunID: run.RunID, NativeID: run.NativeID, RunRef: runRef, AttemptID: run.AttemptID, StartedAt: run.StartedAt,
+				GitRevision: run.GitRevision, GitDirty: run.GitDirty, ContextRefs: contextRefs}
 			if terminal := run.Terminal; terminal != nil {
 				row.Status, row.ExitCode, row.ExtractorStatus = &terminal.Status, &terminal.ExitCode, &terminal.ExtractorStatus
 				row.FailureCount, row.UpdatedAt = &terminal.FailureCount, &terminal.UpdatedAt

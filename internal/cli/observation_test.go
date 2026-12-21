@@ -97,11 +97,12 @@ func TestObservationArgumentsAndEnvelopes(t *testing.T) {
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			run := artifacts.ObservedRun{NativeID: id, Scope: "scoped", RunID: "slot", Liveness: row.liveness}
+			refs := []string{"aq:tool:task:show-1"}
 			if row.liveness == "" {
-				run.Status = &model.Status{CommandID: "unit", AttemptID: "selected", Status: model.RunStatusFailed}
+				run.Status = &model.Status{CommandID: "unit", AttemptID: "selected", Status: model.RunStatusFailed, ContextRefs: refs}
 				run.Summary = &model.Summary{CommandArgv: []string{"secret-argv"}}
 			} else {
-				run.Marker = &model.RunningMarker{CommandID: "unit", AttemptID: "selected", Mode: model.RunModeConfigured}
+				run.Marker = &model.RunningMarker{CommandID: "unit", AttemptID: "selected", Mode: model.RunModeConfigured, ContextRefs: refs}
 			}
 			var stdout bytes.Buffer
 			if err := writeObservationEnvelope(&stdout, NewBuildInfo("gaori", "1.0.0", "", ""), runsShowObservationSchema, runsShowData(run), nil); err != nil {
@@ -116,7 +117,8 @@ func TestObservationArgumentsAndEnvelopes(t *testing.T) {
 			if err := json.Unmarshal(fields["data"], &data); err != nil {
 				t.Fatal(err)
 			}
-			if string(data["attempt_id"]) != `"selected"` || string(data["failures"]) != `[]` || data["command_argv"] != nil {
+			if string(data["attempt_id"]) != `"selected"` || string(data["failures"]) != `[]` || data["command_argv"] != nil ||
+				string(data["run_ref"]) != `"aq:gaori:run:`+id+`"` || string(data["context_refs"]) != `["aq:tool:task:show-1"]` {
 				t.Fatalf("unexpected data: %s", fields["data"])
 			}
 			if row.liveness == "" {
@@ -205,6 +207,7 @@ func TestObservationDispatchErrors(t *testing.T) {
 		{[]string{"runs", "stats", "unit", "--sample", "--json"}, true},
 		{[]string{"runs", "estimate", "unit", "--elapsed-ms", "--json"}, false},
 		{[]string{"runs", "list", "--cursor", "--json"}, false},
+		{[]string{"runs", "list", "--context-ref", "--json"}, false},
 		{[]string{"--json", "config", "check", "--output-dir="}, true},
 		{[]string{"--json", "config", "check", "--run-id="}, true},
 		{[]string{"--json", "parsers", "list", "--config="}, true},

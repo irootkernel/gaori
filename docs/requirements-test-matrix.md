@@ -149,5 +149,7 @@ not part of ordinary `make test`. The roadmap links the completed epic's canonic
 | `GAORI-REQ-RQCTX-002` | `TestResolveContextRefsMergeOrderDedupAndRedaction`; `TestResolveContextRefsAmbientEnvelopeAndDrops`; `TestCLIContextRefsRunAndSummarize`; `TestMCPContextRefsAndAmbientIsolation`; `TestBinaryContextRefsAcrossEntrypoints` |
 | `GAORI-REQ-RQCTX-003` | `TestSelfRunRefBoundsAndGrammar`; `TestContextRefsStorageIsolationAndAllowances`; `TestCLIContextRefsRunAndSummarize`; `TestBinaryContextRefsAcrossEntrypoints` |
 | `GAORI-REQ-RQCTX-004` | `TestCLIContextRefsRunAndSummarize`; `TestMCPContextRefsAndAmbientIsolation`; `TestBinaryContextRefsAcrossEntrypoints` |
+| `GAORI-REQ-RQCTX-005` | `TestListRunsContextRefFilterAndCursorBinding`; `TestRunsListContextRefFilteringValidationAndBounds`; `TestObservationArgumentsAndEnvelopes`; `TestBinaryContextRefsAcrossEntrypoints`; `TestBinaryContextRefsObservationAndWorktreeIsolation` |
+| `GAORI-REQ-RQCTX-006` | `TestVersionJSONOutput`; `TestVersionPrefixesAndJSONFields`; `TestObservationError`; `TestHelpSurfacesExitSuccessfully`; `TestBinaryVersionHandshake`; `TestBinaryContextRefsAcrossEntrypoints`; `TestBinaryDualReadSkillFixtures`; `TestMCPDocumentationAndSkillContract`; `TestUseGaoriStatusSkillContract`; `TestRequirementTraceabilityMatrixCoversCompletedRequirements` (plus readback verification of skill context-ref guidance) |
 
 The matrix is traceability evidence, not acceptance authority. Command exit status and the artifact contracts remain authoritative for individual runs.

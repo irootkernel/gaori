@@ -28,7 +28,7 @@ gaori --json --repo <target-root> run --parser go-test --tag go --tag unit -- go
 
 These are alternatives, not consecutive runs. Await completion through the host's process-wait facility. If it yields a handle, keep waiting on that same handle subject to host limits. A CLI run has no MCP invocation ID; do not start another run to obtain one. Read the final CLI exit and evidence using [the result guidance](../SKILL.md#read-and-report-the-result).
 
-Ad-hoc CLI runs default to 600 seconds. When the selected check legitimately needs longer, add one `--timeout-sec <1..86400>` before the child `--` boundary. Do not use it to override a configured command's project-owned timeout.
+Ad-hoc CLI runs default to 600 seconds. When the selected check legitimately needs longer, add one `--timeout-sec <1..86400>` before the child `--` boundary. Do not use it to override a configured command's project-owned timeout. Pass repeatable `--context-ref <ref>` (before `--` for ad-hoc runs) when explicit correlation attribution is requested; CLI runs also merge ambient `AQUARIUM_CONTEXT` after explicit refs. Pass CLI `--context-ref` only when `gaori version --json` advertises `"capabilities"` containing `"context_refs"`, and pass MCP `context_refs` only when the start tool's input schema declares it; otherwise omit refs and report attribution as unavailable.
 
 Supported global flags (`--json`, `--run-id`, `--repo`, `--config`, `--output-dir`, `--version`) may appear before or after the subcommand and its Gaori operands. Each command still accepts only its documented subset. For ad-hoc runs, keep Gaori options before the explicit `--`; everything after that boundary belongs to the child command unchanged.
 

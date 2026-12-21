@@ -299,7 +299,7 @@ func TestRunsListIsReadOnlyAndHumanReadable(t *testing.T) {
 func TestRunsListOptionNamesRemainUsableAsSearchOperands(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
-	for _, query := range []string{"--status", "--limit", "--cursor", "--elapsed-ms", "--git-revision", "--proposal"} {
+	for _, query := range []string{"--status", "--limit", "--cursor", "--context-ref", "--elapsed-ms", "--git-revision", "--proposal"} {
 		var stdout, stderr bytes.Buffer
 		if exitCode := Main([]string{"--repo", repo, "rules", "search", query, "--json"}, &stdout, &stderr); exitCode != 0 {
 			t.Fatalf("query=%s exit=%d stdout=%s stderr=%s", query, exitCode, stdout.String(), stderr.String())
@@ -489,4 +489,258 @@ func TestRunsInsightsRejectInvalidInputAndUnsafeEvidence(t *testing.T) {
 		t.Fatalf("unsafe JSON history exit=%d stdout=%q stderr=%q", exitCode, stdout, stderr)
 	}
 	requireObservationErrorJSON(t, []byte(stdout), "artifact_integrity_error")
+}
+
+func TestRunsListContextRefFilteringValidationAndBounds(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	// Write a config whose redaction pattern would match SECRET42, verifying
+	// that `runs list --context-ref` is config-free (ADR-0026 §7).
+	if err := os.MkdirAll(filepath.Join(repo, ".gaori"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".gaori", "tester.yaml"), []byte(`version: 2
+commands:
+  unit:
+    command: ["echo", "ok"]
+    tags: [unit]
+    parser: generic
+    timeout_sec: 10
+redaction:
+  patterns:
+    - name: secret
+      regex: 'SECRET[0-9]+'
+      replace: '<redacted>'
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	const (
+		refA      = "aq:dolgorae:session:alpha"
+		refB      = "aq:dolgorae:session:beta"
+		refSecret = "aq:tool:task:SECRET42"
+	)
+
+	writeStatusWithRefs := func(scope, runID, cmdID string, updated time.Time, refs []string) {
+		t.Helper()
+		var dir string
+		var relPrefix string
+		if scope == "standalone" {
+			dir = filepath.Join(repo, ".gaori", "runs", "standalone", runID)
+			relPrefix = ".gaori/runs/standalone/" + runID
+		} else {
+			dir = filepath.Join(repo, ".gaori", "runs", "scoped", runID, "artifacts", "test")
+			relPrefix = ".gaori/runs/scoped/" + runID + "/artifacts/test"
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		dur := int64(5)
+		redacted := false
+		summary := model.Summary{
+			Status: model.RunStatusPassed, CommandID: cmdID, AttemptID: "att-" + runID + "-" + cmdID,
+			Tags: []string{"unit"}, Parser: "generic", CommandArgv: []string{"echo", "ok"},
+			ExitCode: 0, StartedAt: updated.Add(-time.Second), EndedAt: updated, DurationMS: dur,
+			RawLog: relPrefix + "/" + cmdID + ".raw.log", RawLogSHA256: artifacts.SHA256([]byte("ok\n")),
+			ExtractorStatus: model.ExtractorStatusNoMatch, Failures: []model.Failure{}, Warnings: []model.Warning{},
+		}
+		paths := model.ArtifactPaths{
+			BoundaryDir: repo, BaseDir: dir,
+			SummaryJSON: filepath.Join(dir, cmdID+".summary.json"),
+			StatusJSON:  filepath.Join(dir, cmdID+".status.json"),
+		}
+		sumSHA, err := artifacts.WriteSummaryJSON(paths, summary)
+		if err != nil {
+			t.Fatal(err)
+		}
+		status := model.Status{
+			Schema: model.StatusSchemaV1, Status: model.RunStatusPassed, CommandID: cmdID,
+			AttemptID: summary.AttemptID, Tags: []string{"unit"}, DurationMS: &dur,
+			RedactionConfigured: &redacted, ExitCode: 0, ExtractorStatus: model.ExtractorStatusNoMatch,
+			SummaryPath: relPrefix + "/" + cmdID + ".summary.json", SummarySHA256: sumSHA,
+			RawLogPath: summary.RawLog, RawLogSHA256: summary.RawLogSHA256,
+			FailureSignatures: []string{}, WarningSignatures: []string{}, UpdatedAt: updated,
+			ContextRefs: refs,
+		}
+		status.StatusHash = artifacts.ComputeStatusHash(status)
+		if err := artifacts.WriteStatusJSON(paths, status); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	baseTime := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	writeStatusWithRefs("standalone", "20261221T120001", "unit", baseTime.Add(time.Second), []string{refA})
+	writeStatusWithRefs("standalone", "20261221T120002", "unit", baseTime.Add(2*time.Second), []string{refB, refA})
+	writeStatusWithRefs("standalone", "20261221T120003", "unit", baseTime.Add(3*time.Second), []string{refSecret})
+
+	// Exact 187-byte vs 188-byte scoped.<run-id>.<command-id> boundary.
+	// len("scoped.") = 7, len(".") = 1 -> runID(90) + cmdID(89) = 187 bytes; cmdID(90) = 188 bytes.
+	runID90 := strings.Repeat("r", 90)
+	cmdID89 := strings.Repeat("c", 89)
+	cmdID90 := strings.Repeat("d", 90)
+	native187 := "scoped." + runID90 + "." + cmdID89
+	native188 := "scoped." + runID90 + "." + cmdID90
+	if len(native187) != 187 || len(native188) != 188 {
+		t.Fatalf("unexpected boundary lengths: %d %d", len(native187), len(native188))
+	}
+	writeStatusWithRefs("scoped", runID90, cmdID89, baseTime.Add(4*time.Second), []string{refA})
+	writeStatusWithRefs("scoped", runID90, cmdID90, baseTime.Add(5*time.Second), []string{refA})
+
+	// Non-terminal marker row with refA.
+	markerDir := filepath.Join(repo, ".gaori", "runs", "scoped", "live-slot", "artifacts", "test")
+	if err := os.MkdirAll(markerDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	markerJSON, err := json.Marshal(model.RunningMarker{
+		AttemptID: "att-live", CommandID: "unit", Tags: []string{"unit"},
+		Mode: model.RunModeConfigured, StartedAt: baseTime.Add(6 * time.Second), TimeoutSec: 30,
+		ContextRefs: []string{refA},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(markerDir, "unit.running.json"), markerJSON, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Config-free exact-match filtering (refSecret matches even though config has SECRET regex).
+	exit, out, stderr := runMain(t, "--repo", repo, "--json", "runs", "list", "--context-ref", refSecret)
+	if exit != 0 || stderr != "" {
+		t.Fatalf("config-free refSecret filter exit=%d stderr=%q", exit, stderr)
+	}
+	env := requireObservationJSON(t, []byte(out), "gaori.runs-list/v1")
+	var listRes runsListResult
+	if err := json.Unmarshal(env["data"], &listRes); err != nil {
+		t.Fatal(err)
+	}
+	if len(listRes.Runs) != 1 || listRes.Runs[0].NativeID != "20261221T120003" ||
+		listRes.Runs[0].RunRef != "aq:gaori:run:20261221T120003" ||
+		len(listRes.Runs[0].ContextRefs) != 1 || listRes.Runs[0].ContextRefs[0] != refSecret {
+		t.Fatalf("unexpected refSecret row: %+v", listRes.Runs)
+	}
+
+	// 2. Scope all + --include-running + --context-ref refA returns 5 rows (2 standalone + 2 scoped terminal + 1 scoped marker)
+	//    with 187B emitting run_ref and 188B omitting run_ref while preserving native_id and context_refs.
+	exit, out, stderr = runMain(t, "--repo", repo, "--json", "runs", "list", "--scope", "all", "--include-running", "--context-ref", refA)
+	if exit != 0 || stderr != "" {
+		t.Fatalf("all+running refA exit=%d stderr=%q", exit, stderr)
+	}
+	env = requireObservationJSON(t, []byte(out), "gaori.runs-list/v1")
+	var rawData struct {
+		Runs []map[string]json.RawMessage `json:"runs"`
+	}
+	if err := json.Unmarshal(env["data"], &rawData); err != nil {
+		t.Fatal(err)
+	}
+	if len(rawData.Runs) != 5 {
+		t.Fatalf("expected 5 rows for refA, got %d: %s", len(rawData.Runs), env["data"])
+	}
+	byNative := map[string]map[string]json.RawMessage{}
+	for _, r := range rawData.Runs {
+		var nid string
+		if err := json.Unmarshal(r["native_id"], &nid); err != nil {
+			t.Fatal(err)
+		}
+		byNative[nid] = r
+	}
+	if string(byNative[native187]["run_ref"]) != `"`+"aq:gaori:run:"+native187+`"` {
+		t.Fatalf("187B row run_ref = %s", byNative[native187]["run_ref"])
+	}
+	if _, present := byNative[native188]["run_ref"]; present {
+		t.Fatalf("188B row must omit run_ref: %s", byNative[native188]["run_ref"])
+	}
+	if string(byNative[native188]["context_refs"]) != `["`+refA+`"]` {
+		t.Fatalf("188B row context_refs = %s", byNative[native188]["context_refs"])
+	}
+	if string(byNative["scoped.live-slot.unit"]["run_ref"]) != `"aq:gaori:run:scoped.live-slot.unit"` ||
+		string(byNative["scoped.live-slot.unit"]["context_refs"]) != `["`+refA+`"]` {
+		t.Fatalf("marker row unexpected ref fields: %v", byNative["scoped.live-slot.unit"])
+	}
+
+	// Verify runs show --json on both 187B and 188B scoped native IDs.
+	for _, tc := range []struct {
+		nativeID   string
+		wantRunRef string
+	}{
+		{native187, `"aq:gaori:run:` + native187 + `"`},
+		{native188, ""},
+	} {
+		exit, out, stderr := runMain(t, "--repo", repo, "--json", "runs", "show", tc.nativeID)
+		if exit != 0 || stderr != "" {
+			t.Fatalf("runs show %s exit=%d stderr=%q", tc.nativeID, exit, stderr)
+		}
+		showEnv := requireObservationJSON(t, []byte(out), "gaori.runs-show/v1")
+		var showFields map[string]json.RawMessage
+		if err := json.Unmarshal(showEnv["data"], &showFields); err != nil {
+			t.Fatal(err)
+		}
+		if string(showFields["native_id"]) != `"`+tc.nativeID+`"` || string(showFields["context_refs"]) != `["`+refA+`"]` {
+			t.Fatalf("runs show %s fields: %s", tc.nativeID, showEnv["data"])
+		}
+		if tc.wantRunRef == "" {
+			if _, has := showFields["run_ref"]; has {
+				t.Fatalf("188B runs show must omit run_ref: %s", showEnv["data"])
+			}
+		} else if string(showFields["run_ref"]) != tc.wantRunRef {
+			t.Fatalf("187B runs show run_ref = %s, want %s", showFields["run_ref"], tc.wantRunRef)
+		}
+	}
+
+	// 3. Keyset cursor binding for --context-ref.
+	exit, out, stderr = runMain(t, "--repo", repo, "--json", "runs", "list", "--limit", "1", "--context-ref", refA)
+	if exit != 0 || stderr != "" {
+		t.Fatalf("page1 exit=%d stderr=%q", exit, stderr)
+	}
+	page1Env := requireObservationJSON(t, []byte(out), "gaori.runs-list/v1")
+	var page1Meta struct {
+		NextCursor *string `json:"next_cursor"`
+	}
+	if err := json.Unmarshal(page1Env["page"], &page1Meta); err != nil || page1Meta.NextCursor == nil {
+		t.Fatalf("page1 cursor missing: %s", page1Env["page"])
+	}
+	cursor := *page1Meta.NextCursor
+	exit, out, stderr = runMain(t, "--repo", repo, "--json", "runs", "list", "--limit", "1", "--context-ref", refA, "--cursor", cursor)
+	if exit != 0 || stderr != "" {
+		t.Fatalf("page2 exit=%d stderr=%q", exit, stderr)
+	}
+	page2Env := requireObservationJSON(t, []byte(out), "gaori.runs-list/v1")
+	var page2List runsListResult
+	if err := json.Unmarshal(page2Env["data"], &page2List); err != nil {
+		t.Fatal(err)
+	}
+	if len(page2List.Runs) != 1 || page2List.Runs[0].NativeID != "20261221T120001" {
+		t.Fatalf("page2 unexpected runs: %+v", page2List.Runs)
+	}
+	if string(page2Env["page"]) != `{"next_cursor":null}` {
+		t.Fatalf("page2 expected exhausted cursor, got %s", page2Env["page"])
+	}
+	for _, badArgs := range [][]string{
+		{"--limit", "1", "--context-ref", refB, "--cursor", cursor},
+		{"--limit", "1", "--cursor", cursor},
+	} {
+		exit, out, stderr := runMain(t, append([]string{"--repo", repo, "--json", "runs", "list"}, badArgs...)...)
+		if exit != 2 || stderr == "" {
+			t.Fatalf("cursor mismatch %v exit=%d stderr=%q", badArgs, exit, stderr)
+		}
+		requireObservationErrorJSON(t, []byte(out), "cursor_invalid")
+	}
+
+	// 4. Validation errors on runs list --context-ref (malformed, >256B, empty, repeated) -> exit 2 invalid_arguments.
+	over256 := "aq:tool:kind:" + strings.Repeat("x", 250)
+	for _, badFlags := range [][]string{
+		{"--context-ref", "bad-ref-value"},
+		{"--context-ref", over256},
+		{"--context-ref", ""},
+		{"--context-ref="},
+		{"--context-ref", refA, "--context-ref", refB},
+	} {
+		exit, out, stderr := runMain(t, append([]string{"--repo", repo, "--json", "runs", "list"}, badFlags...)...)
+		if exit != 2 || stderr == "" {
+			t.Fatalf("invalid %v exit=%d stdout=%q stderr=%q", badFlags, exit, out, stderr)
+		}
+		requireObservationErrorJSON(t, []byte(out), "invalid_arguments")
+		if strings.Contains(stderr, "bad-ref-value") {
+			t.Fatalf("stderr echoed invalid ref: %q", stderr)
+		}
+	}
 }

@@ -413,3 +413,133 @@ func TestContextRefsStorageIsolationAndAllowances(t *testing.T) {
 		})
 	}
 }
+
+func TestListRunsContextRefFilterAndCursorBinding(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	stamp := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+
+	const (
+		refA     = "aq:dolgorae:session:alpha"
+		refB     = "aq:dolgorae:session:beta"
+		refAlpha = "aq:dolgorae:session:alpha-extended"
+	)
+
+	writeStatus := func(scope, id, stem string, updated time.Time, refs []string) {
+		t.Helper()
+		paths := listingPaths(t, repo, scope, id, stem)
+		status := model.Status{
+			Schema:          model.StatusSchemaV1,
+			Status:          model.RunStatusPassed,
+			CommandID:       stem,
+			AttemptID:       "att-" + id + "-" + stem,
+			Tags:            []string{"unit"},
+			ExitCode:        0,
+			ExtractorStatus: model.ExtractorStatusNoMatch,
+			SummaryPath:     Rel(repo, paths.SummaryJSON),
+			UpdatedAt:       updated,
+			ContextRefs:     refs,
+		}
+		if err := WriteStatusJSON(paths, status); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	writeStatus("standalone", "20261221T100001", "unit", stamp.Add(time.Second), []string{refA})
+	writeStatus("standalone", "20261221T100002", "unit", stamp.Add(2*time.Second), []string{refAlpha})
+	writeStatus("standalone", "20261221T100003", "unit", stamp.Add(3*time.Second), []string{refB, refA})
+	writeStatus("scoped", "slot-1", "unit", stamp.Add(4*time.Second), []string{refA})
+	writeStatus("scoped", "slot-2", "unit", stamp.Add(5*time.Second), []string{refB})
+
+	// Non-terminal marker rows: one carrying refA (must match) and one carrying refB (must be filtered out).
+	markerPaths := listingPaths(t, repo, "scoped", "slot-live", "unit")
+	markerData, err := json.Marshal(model.RunningMarker{
+		AttemptID:   "att-live",
+		CommandID:   "unit",
+		Tags:        []string{"unit"},
+		Mode:        model.RunModeConfigured,
+		StartedAt:   stamp.Add(6 * time.Second),
+		TimeoutSec:  30,
+		ContextRefs: []string{refA},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeObservationBytes(t, markerPaths.RunningMarker, markerData)
+
+	nonMatchMarkerPaths := listingPaths(t, repo, "scoped", "slot-live-other", "unit")
+	nonMatchMarkerData, err := json.Marshal(model.RunningMarker{
+		AttemptID:   "att-live-other",
+		CommandID:   "unit",
+		Tags:        []string{"unit"},
+		Mode:        model.RunModeConfigured,
+		StartedAt:   stamp.Add(7 * time.Second),
+		TimeoutSec:  30,
+		ContextRefs: []string{refB},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeObservationBytes(t, nonMatchMarkerPaths.RunningMarker, nonMatchMarkerData)
+
+	// 1. Standalone exact match (refA matches 20261221T100003 and 20261221T100001, NOT refAlpha).
+	snap, err := ListRuns(repo, ListSelectors{ContextRef: refA})
+	if err != nil {
+		t.Fatalf("standalone ContextRef filter: %v", err)
+	}
+	if len(snap.Runs) != 2 || snap.Runs[0].NativeID != "20261221T100003" || snap.Runs[1].NativeID != "20261221T100001" {
+		t.Fatalf("unexpected standalone matches: %+v", snap.Runs)
+	}
+	if !slices.Equal(snap.Runs[0].ContextRefs, []string{refB, refA}) || !slices.Equal(snap.Runs[1].ContextRefs, []string{refA}) {
+		t.Fatalf("unexpected standalone context_refs: %+v", snap.Runs)
+	}
+
+	// 2. Scoped + IncludeRunning matches both terminal slot-1 and marker slot-live.
+	scoped := ListScopeScoped
+	scopedSnap, err := ListRuns(repo, ListSelectors{Scope: &scoped, ContextRef: refA, IncludeRunning: true})
+	if err != nil {
+		t.Fatalf("scoped ContextRef filter: %v", err)
+	}
+	if len(scopedSnap.Runs) != 2 || scopedSnap.Runs[0].NativeID != "scoped.slot-live.unit" || scopedSnap.Runs[1].NativeID != "scoped.slot-1.unit" {
+		t.Fatalf("unexpected scoped matches: %+v", scopedSnap.Runs)
+	}
+	if scopedSnap.Runs[0].Terminal != nil || !slices.Equal(scopedSnap.Runs[0].ContextRefs, []string{refA}) {
+		t.Fatalf("expected marker row with context_refs: %+v", scopedSnap.Runs[0])
+	}
+
+	// 3. Scope all + IncludeRunning matches all 4 rows carrying refA.
+	all := ListScopeAll
+	allSnap, err := ListRuns(repo, ListSelectors{Scope: &all, ContextRef: refA, IncludeRunning: true})
+	if err != nil {
+		t.Fatalf("all ContextRef filter: %v", err)
+	}
+	if len(allSnap.Runs) != 4 {
+		t.Fatalf("all matches = %d, want 4", len(allSnap.Runs))
+	}
+
+	// 4. Cursor binds ContextRef into selectors_sha256.
+	one := 1
+	page1, err := snap.Page(&one, nil)
+	if err != nil || page1.NextCursor == nil || len(page1.Runs) != 1 {
+		t.Fatalf("page1 = %+v err=%v", page1, err)
+	}
+	cursor := page1.NextCursor
+	page2, err := snap.Page(&one, cursor)
+	if err != nil || len(page2.Runs) != 1 || page2.Runs[0].NativeID != "20261221T100001" || page2.NextCursor != nil {
+		t.Fatalf("page2 = %+v err=%v", page2, err)
+	}
+	if err := ValidateListPage(ListSelectors{ContextRef: refB}, &one, cursor); !errors.Is(err, ObservationCursorInvalid) {
+		t.Fatalf("cursor reused with different context_ref: err=%v, want cursor_invalid", err)
+	}
+	if err := ValidateListPage(ListSelectors{}, &one, cursor); !errors.Is(err, ObservationCursorInvalid) {
+		t.Fatalf("cursor reused without context_ref: err=%v, want cursor_invalid", err)
+	}
+
+	// 5. Invalid ContextRef fails validation with ObservationInvalidArguments before scanning.
+	over256 := "aq:tool:kind:" + strings.Repeat("a", safety.MaxContextRefBytes)
+	for _, bad := range []string{"not-a-ref", "aq:Tool:kind:id", over256} {
+		if _, err := ListRuns(repo, ListSelectors{ContextRef: bad}); !errors.Is(err, ObservationInvalidArguments) {
+			t.Fatalf("ListRuns(ContextRef=%q) err=%v, want ObservationInvalidArguments", bad, err)
+		}
+	}
+}
