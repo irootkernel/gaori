@@ -42,6 +42,7 @@ func TestUseGaoriCleanupAdvisoryContract(t *testing.T) {
 }
 
 func TestBinaryCleanContract(t *testing.T) {
+	t.Parallel()
 	root := projectRoot(t)
 	bin := buildBinary(t, root)
 	t.Run("selectors dry-run and state boundaries", func(t *testing.T) {

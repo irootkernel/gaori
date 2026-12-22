@@ -24,7 +24,7 @@ Gaori is enrolled in `aquarium-test-contract/v1` with the `make` profile. The ro
 | Prepare | `go fmt ./...`; default and `integration`-tagged `golangci-lint`; default and `integration`-tagged `go vet`; repository documentation, identity, traceability, and test-classification guardrails; `make build` |
 | Unit | Race-enabled, uncached tests for the isolated internal packages, including the `internal/cli` files selected by `!integration` |
 | Integration | Race-enabled, uncached `internal/cli` component-cooperation tests selected by the `integration` build tag |
-| End to end | Uncached, harness-serialized tests that build or install Gaori and exercise the public CLI, STDIO MCP interface, Make install targets, or source-distributed toolchain script as black boxes |
+| End to end | Uncached, bounded-parallel (`-parallel=4`) tests that build or install Gaori and exercise the public CLI, STDIO MCP interface, Make install targets, or source-distributed toolchain script as black boxes |
 
 `make guardrails` is part of prepare and owns repository-level documentation, identity, traceability, and test-stage classification. Behavioral safety checks remain in the unit, integration, or E2E stage that owns their actual boundary; the complete gate does not execute a behavioral test in more than one stage.
 
@@ -36,7 +36,7 @@ Prepare may rewrite tracked Go source through `go fmt`, a deterministic meaning-
 |---|---|---|---|---|
 | Go unit | Standard library `testing` | `go.mod`, `go.sum`, and existing `*_test.go` imports; no Ginkgo v2 or Gomega dependency | `go test -race -count=1` with default build tags | `GAORI-AQTEST-009-001` |
 | Go integration | Standard library `testing` | `go.mod`, `go.sum`, and the pre-existing `internal/cli/*_integration_test.go` layer | `go test -race -count=1 -tags=integration ./internal/cli` | `GAORI-AQTEST-009-001` |
-| Go E2E harness | Standard library `testing` driving production-equivalent artifacts through public interfaces | Existing `e2e/*_test.go` suite | `go test -count=1 -parallel=1 ./e2e` with repository guardrails excluded by the canonical Make handler | None |
+| Go E2E harness | Standard library `testing` driving production-equivalent artifacts through public interfaces | Existing `e2e/*_test.go` suite | `go test -count=1 -parallel=4 ./e2e` with repository guardrails excluded by the canonical Make handler | None |
 
 Subsequent tests in the waived unit or integration layer use the standard library framework rather than introducing a competing framework. A newly introduced test layer is not covered by the waiver.
 
@@ -57,7 +57,7 @@ The tracked mapping is `.gaori/tester.yaml`. Parser availability is checked inde
 
 ## E2E Environment
 
-- **Artifact:** Each scenario builds Gaori in a test-owned temporary directory or installs it into a test-owned temporary `GOBIN` or toolchain root.
+- **Artifact:** Scenarios lazily compile Gaori once per `test-e2e` process into a package-owned temporary directory removed by `TestMain` after the suite exits (performing zero `gaori` builds during `make guardrails`), while install scenarios build and install Gaori into test-owned temporary `GOBIN` or toolchain roots.
 - **Public interfaces:** CLI arguments and exit status, STDIO MCP requests and responses, documented Make install targets, and the source-distributed `scripts/gaori-toolchain` entrypoint.
 - **Identity and production refusal:** Every mutable repository, output directory, install root, and toolchain root comes from `testing.T.TempDir`. No external account, tenant, database, namespace, service endpoint, shared volume, or production target is accepted.
 - **Setup and readiness:** Tests build or install the artifact, create deterministic local fixtures, and establish subprocess pipes or MCP initialization before assertions.
@@ -135,7 +135,7 @@ in the implementation notes as history and do not qualify current analysis.
 
 - Unit and integration tests use Go's race detector on supported platforms and disable result caching with `-count=1`.
 - Default and `integration` build-tag configurations both pass lint and vet during prepare.
-- The E2E harness uses `-parallel=1` so subprocess-heavy scenarios remain reproducible; concurrency-sensitive product behavior is still exercised inside its owning scenario.
+- The E2E harness runs isolated scenarios with bounded parallelism (`-parallel=4`), while designated install, detached-session lock, and signal-group scenarios remain serial to avoid compilation spikes and scheduler-induced timing jitter.
 - Process-level E2E does not use `-race` because that would instrument the Go harness rather than the production-equivalent child artifact.
 - The POSIX executable-bit assertion is unsupported on Windows and is the only platform-specific E2E `not applicable` case. Other missing E2E prerequisites fail the stage.
 
@@ -151,5 +151,6 @@ in the implementation notes as history and do not qualify current analysis.
 - **Residual risk:** Standard-library output lacks Ginkgo's structured suite reporting and Gomega matcher diagnostics. The common stage commands use the `generic` parser because their completion marker makes the output mixed; direct raw Go test output remains compatible with the `go-test` parser.
 - **Approval:** Approved by Master.
 - **Revalidation triggers:** Changes to the stage mapping or runner commands; the Go framework or major version; waiver scope or layer identity; the integration boundary; isolation or failure semantics; execution-affecting CI, environment, dependency, or lock authority; the Aquarium contract version; or evidence recorded in this waiver.
+- **Revalidation review:** Reviewed during `TPYRM-002`; the waived Go unit and integration layers, their runner commands, framework, scope, and boundaries remain unchanged, while the unwaived Go E2E harness adopted lazy once-per-run shared binary compilation and changed its runner flag from `-parallel=1` to `-parallel=4`.
 
 Adding or changing test cases inside the same waived layer does not by itself stale this waiver while its supporting facts remain unchanged.

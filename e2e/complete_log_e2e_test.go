@@ -88,6 +88,7 @@ func writeCompleteLogConfig(t *testing.T, repo, command string) {
 }
 
 func TestBinaryCompleteLogAnalysisEntrypoints(t *testing.T) {
+	t.Parallel()
 	bin := buildBinary(t, projectRoot(t))
 	raw := completeLogFixture()
 	repo := t.TempDir()
@@ -302,6 +303,7 @@ func denseCargoLog(n int) (string, []string) {
 }
 
 func TestBinaryDenseGoCargoCandidates(t *testing.T) {
+	t.Parallel()
 	bin := buildBinary(t, projectRoot(t))
 	for _, tc := range []struct {
 		parser string
@@ -312,6 +314,7 @@ func TestBinaryDenseGoCargoCandidates(t *testing.T) {
 		{"cargo-test", denseCargoLog, denseCargoRetained},
 	} {
 		t.Run(tc.parser, func(t *testing.T) {
+			t.Parallel()
 			repo := t.TempDir()
 			text, kept := tc.log(16384)
 			if err := os.WriteFile(filepath.Join(repo, "dense.log"), []byte(text), 0o600); err != nil {

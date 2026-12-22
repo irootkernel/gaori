@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/irootkernel/gaori/internal/artifacts"
@@ -19,9 +20,52 @@ import (
 	"github.com/irootkernel/gaori/internal/safety"
 )
 
+var (
+	sharedBinaryMu   sync.Mutex
+	sharedBinaryRoot string
+	sharedBinaryDir  string
+	sharedBinaryOnce = sync.OnceValues(func() (string, error) {
+		sharedBinaryMu.Lock()
+		root := sharedBinaryRoot
+		sharedBinaryMu.Unlock()
+		if root == "" {
+			_, file, _, ok := runtime.Caller(0)
+			if !ok {
+				return "", fmt.Errorf("runtime.Caller failed")
+			}
+			root = filepath.Dir(filepath.Dir(file))
+		}
+		dir, err := os.MkdirTemp("", "gaori-e2e-bin-*")
+		if err != nil {
+			return "", fmt.Errorf("create shared e2e binary directory: %w", err)
+		}
+		sharedBinaryMu.Lock()
+		sharedBinaryDir = dir
+		sharedBinaryMu.Unlock()
+		bin := filepath.Join(dir, "gaori")
+		if runtime.GOOS == "windows" {
+			bin += ".exe"
+		}
+		cmd := exec.Command(filepath.Join(root, "scripts", "dev-toolchain"), "go", "build", "-o", bin, "./cmd/gaori")
+		cmd.Dir = root
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return "", fmt.Errorf("go build failed: %w\n%s", err, string(out))
+		}
+		return bin, nil
+	})
+)
+
 func TestMain(m *testing.M) {
 	_ = os.Unsetenv("AQUARIUM_CONTEXT")
-	os.Exit(m.Run())
+	code := m.Run()
+	sharedBinaryMu.Lock()
+	dir := sharedBinaryDir
+	sharedBinaryMu.Unlock()
+	if dir != "" {
+		_ = os.RemoveAll(dir)
+	}
+	os.Exit(code)
 }
 
 type binaryRunResult struct {
@@ -44,6 +88,7 @@ type binaryCommandOutput struct {
 }
 
 func TestBinaryVersionHandshake(t *testing.T) {
+	t.Parallel()
 	root := projectRoot(t)
 	bin := buildBinary(t, root)
 	repo := t.TempDir()
@@ -652,6 +697,7 @@ func noisyScript(line string, exitCode int) string {
 }
 
 func TestBinaryStandaloneCollisionResistance(t *testing.T) {
+	t.Parallel()
 	root := projectRoot(t)
 	bin := buildBinary(t, root)
 	repo := t.TempDir()
@@ -1299,12 +1345,14 @@ func TestBinaryRunInsightsAreArtifactBackedAndReadOnly(t *testing.T) {
 
 func buildBinary(t *testing.T, root string) string {
 	t.Helper()
-	bin := filepath.Join(t.TempDir(), "gaori")
-	cmd := exec.Command(filepath.Join(root, "scripts", "dev-toolchain"), "go", "build", "-o", bin, "./cmd/gaori")
-	cmd.Dir = root
-	out, err := cmd.CombinedOutput()
+	sharedBinaryMu.Lock()
+	if sharedBinaryRoot == "" {
+		sharedBinaryRoot = root
+	}
+	sharedBinaryMu.Unlock()
+	bin, err := sharedBinaryOnce()
 	if err != nil {
-		t.Fatalf("go build failed: %v\n%s", err, string(out))
+		t.Fatalf("build shared gaori binary: %v", err)
 	}
 	return bin
 }

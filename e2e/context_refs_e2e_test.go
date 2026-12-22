@@ -19,6 +19,7 @@ import (
 )
 
 func TestBinaryContextRefsAcrossEntrypoints(t *testing.T) {
+	t.Parallel()
 	root := projectRoot(t)
 	bin := buildBinary(t, root)
 	repo := t.TempDir()

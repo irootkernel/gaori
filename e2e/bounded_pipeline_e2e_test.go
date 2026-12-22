@@ -106,9 +106,11 @@ func boundedPipelineLayout(t *testing.T, repo, layout string) ([]string, string)
 }
 
 func TestBinaryBoundedPipelineLayoutsAndConsumers(t *testing.T) {
+	t.Parallel()
 	bin := buildBinary(t, projectRoot(t))
 	for _, layout := range []string{"standalone", "scoped", "relative", "external"} {
 		t.Run(layout, func(t *testing.T) {
+			t.Parallel()
 			repo := t.TempDir()
 			raw := boundedPipelineFixture("consumer")
 			if err := os.WriteFile(filepath.Join(repo, "input.log"), raw, 0600); err != nil {
@@ -204,6 +206,7 @@ func boundedMCPTool[T any](t *testing.T, ctx context.Context, session *mcp.Clien
 }
 
 func TestBinaryConcurrentBoundedMCPStarts(t *testing.T) {
+	t.Parallel()
 	bin := buildBinary(t, projectRoot(t))
 	repo := t.TempDir()
 	raws := [][]byte{boundedPipelineFixture("configured"), boundedPipelineFixture("adhoc")}

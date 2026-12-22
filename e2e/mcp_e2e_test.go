@@ -20,6 +20,7 @@ import (
 )
 
 func TestBinaryMCPExitsCleanlyOnEOF(t *testing.T) {
+	t.Parallel()
 	root := projectRoot(t)
 	bin := buildBinary(t, root)
 	repo := t.TempDir()
@@ -104,6 +105,7 @@ func TestBinaryMCPExitsCleanlyOnEOF(t *testing.T) {
 }
 
 func TestBinaryMCPImmediateEOFIsCleanShutdown(t *testing.T) {
+	t.Parallel()
 	root := projectRoot(t)
 	bin := buildBinary(t, root)
 	command := exec.Command(bin, "mcp")
@@ -133,6 +135,7 @@ func TestBinaryMCPImmediateEOFIsCleanShutdown(t *testing.T) {
 }
 
 func TestBinaryMCPEmptyEOFIsCleanShutdown(t *testing.T) {
+	t.Parallel()
 	root := projectRoot(t)
 	bin := buildBinary(t, root)
 	command := exec.Command(bin, "mcp")
@@ -146,6 +149,7 @@ func TestBinaryMCPEmptyEOFIsCleanShutdown(t *testing.T) {
 }
 
 func TestBinaryMCPMalformedInputFails(t *testing.T) {
+	t.Parallel()
 	root := projectRoot(t)
 	bin := buildBinary(t, root)
 	for _, test := range []struct {
@@ -200,6 +204,7 @@ type mcpBinaryRunEstimate struct {
 }
 
 func TestBinaryMCPLifecycleAndBoundedEvidence(t *testing.T) {
+	t.Parallel()
 	root := projectRoot(t)
 	bin := buildBinary(t, root)
 	repo := t.TempDir()

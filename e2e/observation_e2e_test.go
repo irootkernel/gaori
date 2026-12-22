@@ -51,6 +51,7 @@ func requireBinaryObservationError(t *testing.T, output []byte, code string) {
 }
 
 func TestBinaryObservationReads(t *testing.T) {
+	t.Parallel()
 	bin := buildBinary(t, projectRoot(t))
 	repo := t.TempDir()
 	if err := os.Mkdir(filepath.Join(repo, ".gaori"), 0o755); err != nil {

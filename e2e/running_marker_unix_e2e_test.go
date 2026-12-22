@@ -76,7 +76,7 @@ func main() {
 	if err := os.WriteFile(helperSrc, []byte(helperCode), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	buildHelper := exec.Command("go", "build", "-o", helperBin, helperSrc)
+	buildHelper := exec.Command(filepath.Join(root, "scripts", "dev-toolchain"), "go", "build", "-o", helperBin, helperSrc)
 	buildHelper.Dir = helperDir
 	if out, err := buildHelper.CombinedOutput(); err != nil {
 		t.Fatalf("build helper binary: %v\n%s", err, out)

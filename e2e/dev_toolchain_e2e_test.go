@@ -9,6 +9,7 @@ import (
 )
 
 func TestToolchainScriptDevelopmentSelection(t *testing.T) {
+	t.Parallel()
 	root := projectRoot(t)
 	scratch := t.TempDir()
 	if err := os.Mkdir(filepath.Join(scratch, "scripts"), 0o755); err != nil {
@@ -118,6 +119,7 @@ func TestToolchainScriptDevelopmentSelection(t *testing.T) {
 }
 
 func TestToolchainScriptPinnedEnvironment(t *testing.T) {
+	t.Parallel()
 	root := projectRoot(t)
 	poison := t.TempDir()
 	for _, tool := range []string{"go", "python3", "golangci-lint"} {

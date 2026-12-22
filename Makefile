@@ -65,7 +65,7 @@ test-int:
 	@echo "[test] test-int complete"
 
 test-e2e:
-	"$(DEV_TOOLCHAIN)" go test -count=1 -parallel=1 $(E2E_PACKAGES) -skip '$(GUARDRAIL_TEST_PATTERN)'
+	"$(DEV_TOOLCHAIN)" go test -count=1 -parallel=4 $(E2E_PACKAGES) -skip '$(GUARDRAIL_TEST_PATTERN)'
 	@echo "[test] test-e2e complete"
 
 clean:

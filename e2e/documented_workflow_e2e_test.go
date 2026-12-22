@@ -15,6 +15,7 @@ import (
 )
 
 func TestArchitectureJSONContractExamplesMatchFreshRunArtifacts(t *testing.T) {
+	t.Parallel()
 	root := projectRoot(t)
 	bin := buildBinary(t, root)
 	repo := t.TempDir()
@@ -42,6 +43,7 @@ func TestArchitectureJSONContractExamplesMatchFreshRunArtifacts(t *testing.T) {
 }
 
 func TestDocumentedCLIWorkflowAgainstFreshFixture(t *testing.T) {
+	t.Parallel()
 	root := projectRoot(t)
 	bin := buildBinary(t, root)
 	repo := t.TempDir()
