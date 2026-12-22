@@ -523,6 +523,41 @@ Tests should cover:
 - Actual `make install` and `make install-toolchain` execution in isolated temporary roots, including installed-version and resolver checks.
 - Toolchain resolver selection from `GAORI_BIN`, absolute `gaori.binary_path`, and versioned `gaori.cli_version`, including argument forwarding and fail-closed missing, unsafe, or mismatched selections.
 
+### Test pyramid, isolation seams, and observed suite benchmarks
+
+Place each check at the lowest test layer that proves its contract while keeping boundary-appropriate happy-path and fail-closed coverage at every layer:
+
+- **Unit (`internal/extract`, `internal/cli` `!integration`, and isolated internal packages):** Own in-memory domain invariants and exhaustive parser, inference, and rule matrices—including all 17 parser differential/chunk-width inputs, `>256 KiB` parser-detection scans disproving `rawevidence.WindowBytes` truncation, `>1 MiB` single-physical-line rule matching, and `4,096`/`16,384` distinct-candidate Cargo regressions (`GAORI-REQ-RQLOG-009`, `RQLOG-010`, `RQLOG-011`, `RQLOG-014`).
+- **Integration (`internal/cli`, `-tags=integration`):** Own component assembly, atomic `os.Root` publication, `.running.json` lock lifecycle, in-process MCP sessions, and per-label parser wiring over small committed fixtures—retaining one JSON and one human-text untruncated `>1 MiB` signature check (`GAORI-REQ-RQLOG-011`) rather than repeating the exhaustive chunk-width and large-input matrices.
+- **End to end (`./e2e`, `-parallel=4`):** Own black-box built-binary CLI, STDIO MCP, process-group signal forwarding, `make install` / `make install-toolchain`, and `scripts/gaori-toolchain` / `scripts/dev-toolchain` verification.
+
+E2E binary sharing and concurrency boundaries:
+
+- `e2e.buildBinary` lazily compiles `./cmd/gaori` once per `test-e2e` process via `sync.OnceValues` into a package-owned temporary directory removed by `TestMain`, propagating any compile error cleanly to every calling test. This keeps `gaori` builds at `0` during `make guardrails` and `4` total during `make test` (`1` `make build` in `test-prepare`, `1` shared lazy `buildBinary` in `test-e2e`, and `2` real `make install` / `make install-toolchain` builds in `TestMakeInstallTargetsAndResolver`, plus `1` pinned `scripts/dev-toolchain go` build for the detached `Setsid` helper).
+- Nineteen isolated E2E scenarios were converted to `t.Parallel()` under `-parallel=4`, while four scenarios intentionally remain serial to avoid toolchain compilation spikes and scheduler-induced timing jitter: `TestMakeInstallTargetsAndResolver`, `TestBinaryRunningMarkerLockContentionAndDescendantNonInheritance`, `TestBinaryMCPSignalsShutDownServerAndProcessGroup`, and `TestBinaryMCPEOFCancelsActiveProcessGroup`.
+
+Failure-only diagnostic preservation:
+
+- `internal/testkit` (`NewRepoDir` / `PreserveRunsOnFailure`) exits immediately on passing tests so normal runs leave zero residue. On failure, it checks `flag.Lookup("test.artifacts")` (`Value.String() == "true"`) rather than non-empty `t.ArtifactDir()`, copying regular `.gaori/runs/` files into `t.ArtifactDir()` when `-artifacts` is enabled (pair with `-outputdir <temp-dir>` to avoid checkout-local `_artifacts/` output) or into a per-failure subdirectory under `$GAORI_TEST_ARTIFACT_DIR` (defaulting to `<os.TempDir()>/gaori-failed-tests/`) otherwise. Its `t.Logf` summary reports only the preserved destination path, discovered `*.status.json` summary fields (`command_id`, `status`, `exit_code`, `extractor_status`), and `.running.json` presence—never dumping `raw.log` contents.
+
+Minimal internal seams:
+
+- Exported CLI entrypoints (`cli.Main`, `cli.Run`) stay unchanged and delegate to package-internal `runWithDeps` with `nil`/zero-default `runtimeDeps.lookupEnv` (allowing parallel in-process `AQUARIUM_CONTEXT` branch coverage while retaining non-parallel subprocess environment-stripping checks) and `mcpManager.drainWait` (defaulting to `3 * time.Second` when `<= 0`).
+- Production Git provenance (`inspectGitProvenance` / `captureGitProvenance` in `internal/runner`) stays untouched so user Git config (`core.excludesFile`, `safe.directory`) and subdirectory worktree discovery remain invariant (`ADR-0020`, `GAORI-REQ-RQINS-007`). Speculative `now` and `PreparePathsAt` seams remain omitted because `cleanCommand` already takes `now time.Time` and `artifacts.preparePathsAt` already has direct unit tests with zero clock sleeps in `internal/artifacts`.
+
+Observed suite benchmarks (macOS arm64; pinned toolchains Go `1.27.1`, Python `3.14.6`, `golangci-lint` `2.13.2`):
+
+These timings are single-host before/after observations rather than rigid pass/fail gates; structural invariants (`4` total `gaori` builds during `make test`, `0` builds during `make guardrails`, zero flakes across `-count=3 -parallel=4` E2E verification, and full requirement-traceability coverage) remain the strict checks.
+
+| Stage / Metric | Baseline (before, cold) | After (cold cache) | After (warm cache) |
+| --- | ---: | ---: | ---: |
+| `make test-prepare` | `40.90s` | `18.61s` | `4.74s` |
+| `make test-unit` | `151.88s` | `31.44s` | `17.76s` |
+| `make test-int` | `16.83s` | `12.41s` | `12.01s` |
+| `make test-e2e` | `100.43s` | `12.16s` | `11.91s` |
+| Total (`make test`) | `310.04s` | `74.61s` | `46.42s` |
+| `gaori` builds during `make test` | `58` | `4` | `4` |
+
 ## Release-readiness checklist
 
 Before the next release tag, verify all of the following:

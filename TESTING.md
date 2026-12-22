@@ -2,7 +2,7 @@
 
 ## Contract
 
-Gaori is enrolled in `aquarium-test-contract/v1` with the `make` profile. The root `Makefile` is the executable testing authority. This document records its stage mapping, environment boundaries, diagnostics, and approved legacy waiver.
+Gaori is enrolled in `aquarium-test-contract/v1` with the `make` profile. The root `Makefile` is the executable testing authority. This document records its stage mapping, environment boundaries, diagnostics, and approved legacy waiver. For contributor test-pyramid placement rules, minimal isolation seams, and observed stage benchmarks, see [`docs/implementation-tips/README.md#testing-guidance`](docs/implementation-tips/README.md#testing-guidance).
 
 ## Canonical Commands
 
