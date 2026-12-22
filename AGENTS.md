@@ -184,11 +184,14 @@ make test-prepare
 make test-unit
 make test-int
 make test-e2e
+make test-e2e-system
 make test
+make test-deploy
+make test-deploy-e2e
 git diff --check
 ```
 
-Use focused `go test` commands for the affected package or regression before broader targets. `make test` is the full local development gate and includes format, lint, vet, repository guardrails, build, race-enabled unit and integration tests, and black-box E2E checks; report optional tooling failures without bypassing them. `TESTING.md` is the canonical stage, environment, diagnostics, parser-mapping, and waiver authority.
+Use focused `go test` commands for the affected package or regression before broader targets. `make test` is the routine local serial development gate (`test-prepare` -> `test-unit` -> `test-int` -> `test-e2e`, which delegates to `test-e2e-system` because Gaori has no UI surface) and includes format, lint, vet, repository guardrails, build, network-free race-enabled unit and integration tests, and lightweight black-box E2E checks; `make test-deploy` runs heavy suites in `unit` -> `int` -> `e2e` order (currently `test-deploy-e2e`) at epic/initiative closeout and release verification. Report optional tooling failures without bypassing them. `TESTING.md` is the canonical stage, environment, diagnostics, parser-mapping, and waiver authority.
 
 Verification expectations:
 

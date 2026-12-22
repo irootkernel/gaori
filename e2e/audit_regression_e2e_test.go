@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"go/ast"
+	"go/build/constraint"
 	"go/parser"
 	"go/token"
 	"io/fs"
@@ -12,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,6 +21,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/irootkernel/gaori/internal/config"
 	"github.com/irootkernel/gaori/internal/model"
 	"github.com/irootkernel/gaori/internal/safety"
 )
@@ -323,15 +326,43 @@ func TestRepositoryTestStageClassification(t *testing.T) {
 		t.Error("Makefile guardrail selector differs from the audited stage classification")
 	}
 	makeText := string(makefile)
+	if !strings.Contains(makeText, "\n.NOTPARALLEL:\n") {
+		t.Error("Makefile must declare .NOTPARALLEL: so make -j preserves serial stage execution")
+	}
+	for _, envToken := range []string{"GOPROXY=off", "GOSUMDB=off", "GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL=file"} {
+		if !strings.Contains(makeText, envToken) {
+			t.Errorf("Makefile NO_NETWORK_ENV must include %s", envToken)
+		}
+	}
+	for _, forbiddenTarget := range []string{"test-offline", "test-online", "test-memory"} {
+		if strings.Contains(makeText, "\n"+forbiddenTarget+":") || strings.Contains(makeText, " "+forbiddenTarget+" ") {
+			t.Errorf("Makefile must not define or advertise obsolete target %s", forbiddenTarget)
+		}
+	}
+	testStart := strings.Index(makeText, "\ntest:\n")
+	testEnd := strings.Index(makeText, "\ntest-prepare:\n")
+	if testStart < 0 || testEnd <= testStart {
+		t.Error("Makefile test aggregate target is missing or out of order")
+	} else {
+		wantTestRecipe := "test:\n\t$(MAKE) test-prepare\n\t$(MAKE) test-unit\n\t$(MAKE) test-int\n\t$(MAKE) test-e2e"
+		if strings.TrimSpace(makeText[testStart:testEnd]) != wantTestRecipe {
+			t.Errorf("Makefile test recipe must run test-prepare, test-unit, test-int, and test-e2e serially; got:\n%s", strings.TrimSpace(makeText[testStart:testEnd]))
+		}
+	}
 	completionHandlers := []struct {
-		target string
-		next   string
-		marker string
+		target    string
+		next      string
+		required  string
+		forbidden string
+		marker    string
 	}{
-		{target: "test-prepare", next: "format", marker: `[test] test-prepare complete`},
-		{target: "test-unit", next: "test-int", marker: `[test] test-unit complete`},
-		{target: "test-int", next: "test-e2e", marker: `[test] test-int complete`},
-		{target: "test-e2e", next: "clean", marker: `[test] test-e2e complete`},
+		{target: "test-prepare", next: "format", required: "\t$(MAKE) format-check", forbidden: "\t$(MAKE) format\n", marker: `[test] test-prepare complete`},
+		{target: "test-unit", next: "test-int", required: `	env $(NO_NETWORK_ENV) "$(DEV_TOOLCHAIN)" go test`, marker: `[test] test-unit complete`},
+		{target: "test-int", next: "test-e2e", required: `	env $(NO_NETWORK_ENV) "$(DEV_TOOLCHAIN)" go test`, marker: `[test] test-int complete`},
+		{target: "test-e2e", next: "test-e2e-system", required: "\t$(MAKE) test-e2e-system", marker: `[test] test-e2e complete`},
+		{target: "test-e2e-system", next: "test-deploy", marker: `[test] test-e2e-system complete`},
+		{target: "test-deploy", next: "test-deploy-e2e", required: "\t$(MAKE) test-deploy-e2e", marker: `[test] test-deploy complete`},
+		{target: "test-deploy-e2e", next: "clean", marker: `[test] test-deploy-e2e complete`},
 	}
 	for _, handler := range completionHandlers {
 		start := strings.Index(makeText, "\n"+handler.target+":\n")
@@ -341,9 +372,385 @@ func TestRepositoryTestStageClassification(t *testing.T) {
 			continue
 		}
 		section := makeText[start:end]
+		if handler.required != "" && !strings.Contains(section, handler.required) {
+			t.Errorf("Makefile stage %s must invoke %q", handler.target, strings.TrimSpace(handler.required))
+		}
+		if handler.forbidden != "" && strings.Contains(section, handler.forbidden) {
+			t.Errorf("Makefile stage %s must remain read-only on tracked files and must not invoke %q", handler.target, strings.TrimSpace(handler.forbidden))
+		}
 		markerLine := "\t@echo \"" + handler.marker + "\""
 		if strings.Count(section, markerLine) != 1 || !strings.HasSuffix(strings.TrimSpace(section), markerLine) {
 			t.Errorf("Makefile stage %s must end with exactly one completion marker", handler.target)
+		}
+	}
+
+	verifyTestPackageTierOwnership(t, root, makeText)
+	verifyTesterConfigStageParity(t, root)
+	verifyRepositoryMarkdownLinks(t, root)
+}
+
+func parseMakefilePackageList(t *testing.T, makeText, varName string) map[string]bool {
+	t.Helper()
+	prefix := varName + " :="
+	for line := range strings.SplitSeq(makeText, "\n") {
+		if strings.HasPrefix(line, prefix) {
+			items := strings.Fields(strings.TrimSpace(strings.TrimPrefix(line, prefix)))
+			if len(items) == 0 {
+				t.Fatalf("Makefile %s is empty", varName)
+			}
+			set := make(map[string]bool, len(items))
+			for _, item := range items {
+				if set[item] {
+					t.Errorf("Makefile %s duplicates package %s", varName, item)
+				}
+				set[item] = true
+			}
+			return set
+		}
+	}
+	t.Fatalf("Makefile does not define %s", varName)
+	return nil
+}
+
+func classifyGoTestBuildModes(path string) (activeDefault, activeIntegration bool, err error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false, false, err
+	}
+	var expr constraint.Expr
+	for line := range strings.SplitSeq(string(data), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "package ") {
+			break
+		}
+		if constraint.IsGoBuild(trimmed) {
+			parsed, parseErr := constraint.Parse(trimmed)
+			if parseErr != nil {
+				return false, false, fmt.Errorf("parse //go:build in %s: %w", path, parseErr)
+			}
+			expr = parsed
+			break
+		}
+	}
+	if expr == nil {
+		return true, true, nil
+	}
+	for _, unixVal := range []bool{true, false} {
+		if expr.Eval(func(tag string) bool {
+			return tag == "unix" && unixVal
+		}) {
+			activeDefault = true
+		}
+		if expr.Eval(func(tag string) bool {
+			return tag == "integration" || (tag == "unix" && unixVal)
+		}) {
+			activeIntegration = true
+		}
+	}
+	return activeDefault, activeIntegration, nil
+}
+
+func verifyTestPackageTierOwnership(t *testing.T, root, makeText string) {
+	t.Helper()
+	unitPkgs := parseMakefilePackageList(t, makeText, "UNIT_PACKAGES")
+	intPkgs := parseMakefilePackageList(t, makeText, "INTEGRATION_PACKAGES")
+	e2ePkgs := parseMakefilePackageList(t, makeText, "E2E_PACKAGES")
+	deployE2EPkgs := parseMakefilePackageList(t, makeText, "DEPLOY_E2E_PACKAGES")
+
+	defaultTierOwner := make(map[string]string)
+	for tierName, pkgs := range map[string]map[string]bool{
+		"UNIT_PACKAGES":       unitPkgs,
+		"E2E_PACKAGES":        e2ePkgs,
+		"DEPLOY_E2E_PACKAGES": deployE2EPkgs,
+	} {
+		for pkg := range pkgs {
+			if prev, clash := defaultTierOwner[pkg]; clash {
+				t.Errorf("package %s is listed in both %s and %s", pkg, prev, tierName)
+			}
+			defaultTierOwner[pkg] = tierName
+		}
+	}
+
+	type pkgTestModes struct {
+		hasDefault     bool
+		hasIntegration bool
+	}
+	discovered := make(map[string]*pkgTestModes)
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			if path != root && (skippedTestScanDirectories[entry.Name()] || strings.HasPrefix(entry.Name(), ".") || entry.Name() == "testdata") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(entry.Name(), "_test.go") {
+			return nil
+		}
+		relDir, err := filepath.Rel(root, filepath.Dir(path))
+		if err != nil {
+			return err
+		}
+		pkg := "."
+		if relDir != "." {
+			pkg = "./" + filepath.ToSlash(relDir)
+		}
+		activeDefault, activeIntegration, err := classifyGoTestBuildModes(path)
+		if err != nil {
+			return err
+		}
+		modes := discovered[pkg]
+		if modes == nil {
+			modes = &pkgTestModes{}
+			discovered[pkg] = modes
+		}
+		modes.hasDefault = modes.hasDefault || activeDefault
+		modes.hasIntegration = modes.hasIntegration || activeIntegration
+
+		relFile, _ := filepath.Rel(root, path)
+		hasRunnable, err := fileHasRunnableGoTests(path)
+		if err != nil {
+			return err
+		}
+		if hasRunnable && defaultTierOwner[pkg] != "" && intPkgs[pkg] && activeDefault && activeIntegration {
+			t.Errorf("%s in dual-stage package %s has runnable Test* functions without //go:build !integration or //go:build integration and would execute in two stages", filepath.ToSlash(relFile), pkg)
+		}
+		if hasRunnable && !intPkgs[pkg] && !activeDefault && activeIntegration {
+			t.Errorf("%s has integration build tag in package %s not listed in INTEGRATION_PACKAGES", filepath.ToSlash(relFile), pkg)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for pkg, modes := range discovered {
+		if modes.hasDefault && defaultTierOwner[pkg] == "" {
+			t.Errorf("test package %s contains default-build *_test.go files but is missing from UNIT_PACKAGES, E2E_PACKAGES, and DEPLOY_E2E_PACKAGES", pkg)
+		}
+	}
+	for pkg, tierName := range defaultTierOwner {
+		if modes := discovered[pkg]; modes == nil || !modes.hasDefault {
+			t.Errorf("Makefile %s lists %s, which has no default-build *_test.go files", tierName, pkg)
+		}
+	}
+	for pkg := range intPkgs {
+		if modes := discovered[pkg]; modes == nil || !modes.hasIntegration {
+			t.Errorf("Makefile INTEGRATION_PACKAGES lists %s, which has no integration-build *_test.go files", pkg)
+		}
+	}
+}
+
+func fileHasRunnableGoTests(path string) (bool, error) {
+	fileSet := token.NewFileSet()
+	parsed, err := parser.ParseFile(fileSet, path, nil, 0)
+	if err != nil {
+		return false, fmt.Errorf("parse Go test file %s: %w", path, err)
+	}
+	qualifier := testingPackageQualifier(parsed)
+	if qualifier == "" {
+		return false, nil
+	}
+	for _, decl := range parsed.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if ok && isRunnableGoTest(fn, qualifier) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func verifyTesterConfigStageParity(t *testing.T, root string) {
+	t.Helper()
+	cfg, _, err := config.Load(root, "", false)
+	if err != nil {
+		t.Fatalf("load .gaori/tester.yaml: %v", err)
+	}
+	canonicalStages := []string{
+		"test", "test-prepare", "test-unit", "test-int",
+		"test-e2e", "test-e2e-system", "test-deploy", "test-deploy-e2e",
+	}
+	for _, stage := range canonicalStages {
+		entry, ok := cfg.Commands[stage]
+		if !ok {
+			t.Errorf(".gaori/tester.yaml is missing canonical stage command %q", stage)
+			continue
+		}
+		wantArgv := []string{"make", stage}
+		if !slices.Equal(entry.Command, wantArgv) {
+			t.Errorf(".gaori/tester.yaml command %q argv = %v, want %v", stage, entry.Command, wantArgv)
+		}
+	}
+	for _, forbidden := range []string{"test-offline", "test-online", "test-memory"} {
+		if _, exists := cfg.Commands[forbidden]; exists {
+			t.Errorf(".gaori/tester.yaml must not define obsolete command %q", forbidden)
+		}
+	}
+	timeoutSums := []struct {
+		parent   string
+		children []string
+	}{
+		{parent: "test", children: []string{"test-prepare", "test-unit", "test-int", "test-e2e"}},
+		{parent: "test-e2e", children: []string{"test-e2e-system"}},
+		{parent: "test-deploy", children: []string{"test-deploy-e2e"}},
+	}
+	for _, hierarchy := range timeoutSums {
+		parentCmd, ok := cfg.Commands[hierarchy.parent]
+		if !ok {
+			continue
+		}
+		var childSum int
+		for _, child := range hierarchy.children {
+			childSum += cfg.Commands[child].TimeoutSec
+		}
+		if parentCmd.TimeoutSec < childSum {
+			t.Errorf(".gaori/tester.yaml %s timeout_sec (%d) is smaller than sequential children sum (%d)", hierarchy.parent, parentCmd.TimeoutSec, childSum)
+		}
+	}
+}
+
+var (
+	markdownHeadingPattern    = regexp.MustCompile(`^\s{0,3}#{1,6}\s+(.+?)\s*#*$`)
+	markdownInlineLinkPattern = regexp.MustCompile(`\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)`)
+	markdownInlineCodePattern = regexp.MustCompile("`[^`]+`")
+)
+
+func stripMarkdownCodeFences(text string) string {
+	var out strings.Builder
+	inFence := false
+	var fenceChar byte
+	fenceLen := 0
+	for line := range strings.SplitSeq(text, "\n") {
+		trimmed := strings.TrimLeft(line, " \t")
+		if len(trimmed) >= 3 && (trimmed[0] == '`' || trimmed[0] == '~') {
+			ch := trimmed[0]
+			n := 0
+			for n < len(trimmed) && trimmed[n] == ch {
+				n++
+			}
+			if n >= 3 {
+				if !inFence {
+					inFence = true
+					fenceChar = ch
+					fenceLen = n
+					continue
+				} else if ch == fenceChar && n >= fenceLen && strings.TrimSpace(trimmed[n:]) == "" {
+					inFence = false
+					continue
+				}
+			}
+		}
+		if !inFence {
+			out.WriteString(line)
+			out.WriteByte('\n')
+		}
+	}
+	return out.String()
+}
+
+func gfmHeadingSlug(heading string) string {
+	cleaned := markdownInlineLinkPattern.ReplaceAllString(heading, "$1")
+	cleaned = strings.ReplaceAll(cleaned, "`", "")
+	cleaned = strings.ToLower(strings.TrimSpace(cleaned))
+	var slug strings.Builder
+	for _, r := range cleaned {
+		switch {
+		case r == ' ' || r == '-':
+			slug.WriteByte('-')
+		case r == '_' || unicode.IsLetter(r) || unicode.IsNumber(r):
+			slug.WriteRune(r)
+		}
+	}
+	return slug.String()
+}
+
+func verifyRepositoryMarkdownLinks(t *testing.T, root string) {
+	t.Helper()
+	canonicalRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mdFiles []string
+	strippedByFile := make(map[string]string)
+	anchorsByFile := make(map[string]map[string]bool)
+
+	err = filepath.WalkDir(canonicalRoot, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			if path != canonicalRoot && (skippedTestScanDirectories[entry.Name()] || strings.HasPrefix(entry.Name(), ".")) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(entry.Name(), ".md") {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		stripped := stripMarkdownCodeFences(string(data))
+		mdFiles = append(mdFiles, path)
+		strippedByFile[path] = stripped
+
+		counts := make(map[string]int)
+		anchors := make(map[string]bool)
+		for line := range strings.SplitSeq(stripped, "\n") {
+			match := markdownHeadingPattern.FindStringSubmatch(line)
+			if match == nil {
+				continue
+			}
+			base := gfmHeadingSlug(match[1])
+			n := counts[base]
+			counts[base] = n + 1
+			if n == 0 {
+				anchors[base] = true
+			} else {
+				anchors[fmt.Sprintf("%s-%d", base, n)] = true
+			}
+		}
+		anchorsByFile[path] = anchors
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, mdPath := range mdFiles {
+		relSource, _ := filepath.Rel(canonicalRoot, mdPath)
+		scannable := markdownInlineCodePattern.ReplaceAllString(strippedByFile[mdPath], "")
+		for _, loc := range markdownInlineLinkPattern.FindAllStringSubmatchIndex(scannable, -1) {
+			if loc[0] > 0 && scannable[loc[0]-1] == '!' {
+				continue
+			}
+			target := scannable[loc[4]:loc[5]]
+			if strings.Contains(target, "://") || strings.HasPrefix(target, "mailto:") {
+				continue
+			}
+			pathPart, frag, hasFrag := strings.Cut(target, "#")
+			targetPath := mdPath
+			if pathPart != "" {
+				targetPath = filepath.Clean(filepath.Join(filepath.Dir(mdPath), filepath.FromSlash(pathPart)))
+			}
+			relTarget, relErr := filepath.Rel(canonicalRoot, targetPath)
+			if relErr != nil || !filepath.IsLocal(relTarget) && relTarget != "." {
+				t.Errorf("%s links outside repository root: %s", filepath.ToSlash(relSource), target)
+				continue
+			}
+			if _, statErr := os.Stat(targetPath); statErr != nil {
+				t.Errorf("%s has broken relative link %q", filepath.ToSlash(relSource), target)
+				continue
+			}
+			if hasFrag && strings.HasSuffix(targetPath, ".md") {
+				known := anchorsByFile[targetPath]
+				if !known[frag] {
+					t.Errorf("%s links to missing heading anchor #%s in %s", filepath.ToSlash(relSource), frag, filepath.ToSlash(relTarget))
+				}
+			}
 		}
 	}
 }

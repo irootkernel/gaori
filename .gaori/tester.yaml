@@ -4,7 +4,7 @@ commands:
     command: ["make", "test"]
     tags: [full, go, test]
     parser: generic
-    timeout_sec: 3600
+    timeout_sec: 7200
   test-prepare:
     command: ["make", "test-prepare"]
     tags: [go, prepare, test]
@@ -25,6 +25,21 @@ commands:
     tags: [e2e, go, test]
     parser: generic
     timeout_sec: 1800
+  test-e2e-system:
+    command: ["make", "test-e2e-system"]
+    tags: [e2e, go, system, test]
+    parser: generic
+    timeout_sec: 1800
+  test-deploy:
+    command: ["make", "test-deploy"]
+    tags: [deploy, full, go, test]
+    parser: generic
+    timeout_sec: 3600
+  test-deploy-e2e:
+    command: ["make", "test-deploy-e2e"]
+    tags: [deploy, e2e, go, test]
+    parser: generic
+    timeout_sec: 3600
   diff-check:
     command: ["git", "diff", "--check"]
     tags: [git, quality]

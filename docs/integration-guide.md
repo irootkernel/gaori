@@ -69,7 +69,8 @@ digest. Analysis memory therefore grows with input bytes, lines and candidates,
 and concurrent analyses add their memory; host memory remains a practical limit.
 A reload failure is artifact exit `3` with no new derived artifacts. The earlier
 [resource campaign](implementation-tips/README.md#bounded-memory-resource-campaign)
-qualified the historical LOMEM candidate only. Since FLOG-012, `make test-memory`
+qualified the historical LOMEM candidate only. `make test-deploy` (`make test-deploy-e2e`,
+introduced in FLOG-012 as `make test-memory`)
 runs a finite complete-log resource smoke that gates correctness and completion
 and records Gaori-only memory without a threshold. Linux resource scaling is
 unmeasured.

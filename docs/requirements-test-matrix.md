@@ -7,8 +7,8 @@ This matrix records the primary evidence for every requirement marked complete. 
 
 RQMEM-001 through RQMEM-010 have executable evidence below. Their resource
 scaling was qualified by the historical LOMEM campaign; since FLOG-012,
-`TestBinaryMemoryCampaign` runs the complete-log resource smoke instead. It is
-not part of ordinary `make test`. The roadmap links the completed epic's canonical outcomes.
+`TestBinaryMemoryCampaign` runs the complete-log resource smoke instead under
+`make test-deploy` (`make test-deploy-e2e`, outside routine `make test`). The roadmap links the completed epic's canonical outcomes.
 
 | Requirement | Primary evidence |
 |---|---|

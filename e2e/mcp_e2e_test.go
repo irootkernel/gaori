@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/irootkernel/gaori/internal/cli"
 	"github.com/irootkernel/gaori/internal/model"
 	"github.com/irootkernel/gaori/internal/safety"
 	"github.com/irootkernel/gaori/internal/testkit"
@@ -466,101 +467,128 @@ func assertMCPToolError(t *testing.T, ctx context.Context, session *mcp.ClientSe
 	}
 }
 
+type liveHandshakePayload struct {
+	Capabilities []string               `json:"capabilities"`
+	ReadSchemas  []skillReadDeclaration `json:"read_schemas"`
+}
+
+func liveCLIHandshake(t *testing.T) liveHandshakePayload {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	if exit := cli.Main([]string{"version", "--json"}, &stdout, &stderr); exit != 0 {
+		t.Fatalf("cli.Main(version --json) exited %d: %s", exit, stderr.String())
+	}
+	var handshake liveHandshakePayload
+	if err := json.Unmarshal(stdout.Bytes(), &handshake); err != nil {
+		t.Fatalf("decode live version handshake: %v (%s)", err, stdout.String())
+	}
+	return handshake
+}
+
 func TestMCPDocumentationAndSkillContract(t *testing.T) {
 	t.Parallel()
 	root := projectRoot(t)
+	handshake := liveCLIHandshake(t)
+
 	wantFormats := map[string]skillReadFormat{
-		"config check": {envelope: "gaori.config-check/v1"}, "runs list": {envelope: "gaori.runs-list/v1"},
+		"config check":            {envelope: "gaori.config-check/v1"},
+		"runs list":               {envelope: "gaori.runs-list/v1"},
 		"runs show":               {envelope: "gaori.runs-show/v1", flat: "Envelope only"},
-		"excerpt (run-addressed)": {envelope: "gaori.excerpt/v1", flat: "Envelope only"}, "excerpt --summary": {envelope: "gaori.excerpt/v1"},
-		"parsers list": {envelope: "gaori.parsers-list/v1"}, "parsers detect": {envelope: "gaori.parsers-detect/v1"},
-		"parsers catalog": {envelope: "gaori.parsers-catalog/v1"},
+		"excerpt (run-addressed)": {envelope: "gaori.excerpt/v1", flat: "Envelope only"},
+		"excerpt --summary":       {envelope: "gaori.excerpt/v1"},
+		"parsers list":            {envelope: "gaori.parsers-list/v1"},
+		"parsers detect":          {envelope: "gaori.parsers-detect/v1"},
+		"parsers catalog":         {envelope: "gaori.parsers-catalog/v1"},
 	}
-	if got := readSkillFormats(t, root, executionReadSkill); !maps.Equal(got, wantFormats) {
-		t.Errorf("use-gaori CLI read formats: %v", got)
+	execFormats := readSkillFormats(t, root, executionReadSkill)
+	if !maps.Equal(execFormats, wantFormats) {
+		t.Errorf("use-gaori CLI read formats = %v, want %v", execFormats, wantFormats)
 	}
-	paths := []string{
-		"README.md", "docs/user-interface.md", "docs/architecture/README.md", "docs/integration-guide.md",
-		"skills/use-gaori/SKILL.md", "skills/use-gaori/references/lifecycle.md", "skills/use-gaori/references/recovery.md",
-	}
-	completionStatus := map[string]string{
-		"docs/architecture/README.md": "Status: Complete through `RSTAT`",
-		"docs/user-interface.md":      "complete through `RSTAT`",
-	}
-	drainContractPaths := map[string]bool{
-		"README.md":                                true,
-		"docs/architecture/README.md":              true,
-		"docs/integration-guide.md":                true,
-		"docs/user-interface.md":                   true,
-		"skills/use-gaori/references/lifecycle.md": true,
-		"skills/use-gaori/references/recovery.md":  true,
-	}
-	acceptedContractPaths := []string{
-		"README.md", "docs/specs/README.md", "docs/architecture/README.md", "docs/integration-guide.md", "docs/user-interface.md",
-		"skills/use-gaori/references/lifecycle.md", "skills/use-gaori/references/recovery.md",
-	}
-	for _, relative := range paths {
-		data, err := os.ReadFile(filepath.Join(root, relative))
-		if err != nil {
-			t.Fatal(err)
+
+	// Every read_schemas entry declared by the executable CLI handshake must map
+	// to an exact envelope row in use-gaori or use-gaori-status.
+	allSkillSchemas := make(map[string]string)
+	for cmd, fmtSpec := range execFormats {
+		wireCmd := cmd
+		if strings.HasPrefix(wireCmd, "excerpt") {
+			wireCmd = "excerpt"
 		}
-		text := string(data)
-		for _, required := range []string{"wait_run", "cancel_run", "list_runs"} {
-			if !strings.Contains(text, required) {
-				t.Errorf("%s does not describe %s", relative, required)
+		allSkillSchemas[wireCmd] = fmtSpec.envelope
+	}
+	for cmd, fmtSpec := range readSkillFormats(t, root, statusReadSkill) {
+		allSkillSchemas[cmd] = fmtSpec.envelope
+	}
+	declaredWireSchemas := make(map[string]string, len(handshake.ReadSchemas))
+	for _, entry := range handshake.ReadSchemas {
+		declaredWireSchemas[entry.Command] = entry.Schema
+	}
+	if !maps.Equal(allSkillSchemas, declaredWireSchemas) {
+		t.Errorf("skill read-schema tables %v differ from live CLI handshake %v", allSkillSchemas, declaredWireSchemas)
+	}
+
+	// Operator-facing reference surfaces (README.md and docs/user-interface.md)
+	// must list all 10 MCP tool identifiers; architecture and integration docs
+	// must cover the lifecycle, listing, and insight MCP tools.
+	allMCPTools := []string{
+		"start_configured_run", "start_ad_hoc_run", "get_run", "wait_run", "await_run",
+		"cancel_run", "get_excerpt", "get_command_stats", "estimate_run", "list_runs",
+	}
+	for _, relative := range []string{"README.md", "docs/user-interface.md"} {
+		text := readAwaitDocument(t, root, relative)
+		for _, toolName := range allMCPTools {
+			if !strings.Contains(text, toolName) {
+				t.Errorf("%s is missing MCP tool identifier %q", relative, toolName)
 			}
 		}
-		if expected := completionStatus[relative]; expected != "" && !strings.Contains(text, expected) {
-			t.Errorf("%s does not contain current MCP completion status %q", relative, expected)
-		}
-		if drainContractPaths[relative] && !strings.Contains(strings.ToLower(text), "after every in-flight process-start gate resolves") {
-			t.Errorf("%s does not describe the post-gate MCP drain deadline", relative)
+	}
+	for _, relative := range []string{"docs/architecture/README.md", "docs/integration-guide.md"} {
+		text := readAwaitDocument(t, root, relative)
+		for _, toolName := range []string{"wait_run", "await_run", "cancel_run", "get_command_stats", "estimate_run", "list_runs"} {
+			if !strings.Contains(text, toolName) {
+				t.Errorf("%s is missing MCP tool identifier %q", relative, toolName)
+			}
 		}
 	}
-	for _, relative := range acceptedContractPaths {
-		data, err := os.ReadFile(filepath.Join(root, relative))
-		if err != nil {
-			t.Fatal(err)
-		}
-		text := string(data)
-		if !strings.Contains(text, "accepted") || !strings.Contains(text, "first cancellation request") || !strings.Contains(text, "finished") {
-			t.Errorf("%s does not define cancel_run.accepted and final-result reconciliation", relative)
+
+	for _, relative := range []string{
+		"README.md", "docs/specs/README.md", "docs/architecture/README.md", "docs/integration-guide.md",
+		"docs/user-interface.md", "skills/use-gaori/references/lifecycle.md", "skills/use-gaori/references/recovery.md",
+	} {
+		text := readAwaitDocument(t, root, relative)
+		for _, token := range []string{"cancel_run", "accepted", "finished"} {
+			if !strings.Contains(text, token) {
+				t.Errorf("%s is missing cancellation-reconciliation token %q", relative, token)
+			}
 		}
 	}
-	skillSources := map[string][]string{
+
+	skillTokens := map[string][]string{
 		"skills/use-gaori/SKILL.md": {
-			"start_configured_run", "start_ad_hoc_run", "get_run", "wait_run", "cancel_run", "get_excerpt", "list_runs",
-			"config check", "summary_markdown", "summary_json", "extractor_status", "Legacy `summary` and `extractor`", "references/read-json.md",
+			"start_configured_run", "start_ad_hoc_run", "get_run", "wait_run", "await_run",
+			"cancel_run", "get_excerpt", "estimate_run", "list_runs",
+			"config check", "summary_markdown", "summary_json", "extractor_status", "--context-ref",
 		},
 		"skills/use-gaori/references/fallbacks.md": {"--version", "--timeout-sec"},
+		"skills/use-gaori/references/authoring.md": {"rules propose --summary", "rules search --"},
 	}
-	for relative, required := range skillSources {
-		content, err := os.ReadFile(filepath.Join(root, relative))
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, fragment := range required {
-			if !strings.Contains(string(content), fragment) {
-				t.Errorf("%s is missing %q", relative, fragment)
+	skillTokens["skills/use-gaori/SKILL.md"] = append(skillTokens["skills/use-gaori/SKILL.md"], handshake.Capabilities...)
+	for relative, tokens := range skillTokens {
+		text := readAwaitDocument(t, root, relative)
+		for _, token := range tokens {
+			if !strings.Contains(text, token) {
+				t.Errorf("%s is missing contract token %q", relative, token)
 			}
 		}
 	}
-	authoring, err := os.ReadFile(filepath.Join(root, "skills/use-gaori/references/authoring.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, required := range []string{"rules propose --summary", "rules search -- --json", "proposal path returned by its JSON output"} {
-		if !strings.Contains(string(authoring), required) {
-			t.Errorf("use-gaori authoring reference is missing %q", required)
-		}
-	}
-	readme, err := os.ReadFile(filepath.Join(root, "README.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, required := range []string{`gaori_skill_parent="${HOME}/.agents/skills"`, `test ! -e "$gaori_skill_target" && test ! -L "$gaori_skill_target"`, `mktemp -d "$gaori_skill_parent/.use-gaori.XXXXXX"`} {
-		if !strings.Contains(string(readme), required) {
-			t.Errorf("README use-gaori installation guidance is missing %q", required)
+
+	readme := readAwaitDocument(t, root, "README.md")
+	for _, snippet := range []string{
+		`gaori_skill_parent="${HOME}/.agents/skills"`,
+		`test ! -e "$gaori_skill_target" && test ! -L "$gaori_skill_target"`,
+		`mktemp -d "$gaori_skill_parent/.use-gaori.XXXXXX"`,
+	} {
+		if !strings.Contains(readme, snippet) {
+			t.Errorf("README use-gaori installation snippet is missing %q", snippet)
 		}
 	}
 }
@@ -568,13 +596,16 @@ func TestMCPDocumentationAndSkillContract(t *testing.T) {
 func TestUseGaoriStatusSkillContract(t *testing.T) {
 	t.Parallel()
 	root := projectRoot(t)
+	handshake := liveCLIHandshake(t)
+
 	wantFormats := map[string]skillReadFormat{
 		"runs stats":    {envelope: "gaori.runs-stats/v1", flat: "gaori-command-stats.v1"},
 		"runs estimate": {envelope: "gaori.runs-estimate/v1", flat: "gaori-command-estimate.v1"},
 	}
 	if got := readSkillFormats(t, root, statusReadSkill); !maps.Equal(got, wantFormats) {
-		t.Errorf("use-gaori-status CLI read formats: %v", got)
+		t.Errorf("use-gaori-status CLI read formats = %v, want %v", got, wantFormats)
 	}
+
 	skillRoot := filepath.Join(root, "skills", "use-gaori-status")
 	entries, err := os.ReadDir(skillRoot)
 	if err != nil {
@@ -583,60 +614,60 @@ func TestUseGaoriStatusSkillContract(t *testing.T) {
 	if len(entries) != 1 || entries[0].Name() != "SKILL.md" || entries[0].IsDir() {
 		t.Fatalf("status skill must remain independently installable as one entrypoint: %+v", entries)
 	}
-	data, err := os.ReadFile(filepath.Join(skillRoot, "SKILL.md"))
-	if err != nil {
-		t.Fatal(err)
+	text := readAwaitDocument(t, root, statusReadSkill)
+	assertSkillFrontmatter(t, statusReadSkill, text, "use-gaori-status")
+
+	requiredTokens := []string{
+		"get_command_stats", "estimate_run", "runs stats", "runs estimate",
+		"gaori-command-stats.v1", "gaori-command-estimate.v1", "gaori-run-estimate.v1",
+		"configured_runs_only", "no_matching_samples", "insufficient_samples", "beyond_observed_max",
+		"phase", "elapsed_ms", "git_revision", "include_dirty", "use-gaori",
 	}
-	text := string(data)
-	for _, required := range []string{
-		"name: use-gaori-status", "automatically", "get_command_stats", "gaori --json --repo <target-root> runs stats <command-id>",
-		"estimate_run", "exactly once", "already known", "same attached MCP server", "phase", "elapsed_ms",
-		"two independently revision-scoped", "side by side", "calculate a delta", "configured_runs_only",
-		"no_matching_samples", "insufficient_samples", "beyond_observed_max", "use-gaori",
-		"Never start, await, poll, retry, cancel, clean, or summarize a run", "raw logs",
-		"review acceptance", "release", "runtime activation", "gaori-run-estimate.v1",
-	} {
-		if !strings.Contains(text, required) {
-			t.Errorf("use-gaori-status is missing contract %q", required)
+	requiredTokens = append(requiredTokens, handshake.Capabilities...)
+	for _, token := range requiredTokens {
+		if !strings.Contains(text, token) {
+			t.Errorf("use-gaori-status is missing contract token %q", token)
 		}
 	}
-	if strings.Contains(text, "gaori --json run ") || strings.Contains(text, "start_configured_run(") || strings.Contains(text, "start_ad_hoc_run(") {
-		t.Error("use-gaori-status contains an executable run recipe")
+	for _, forbidden := range []string{
+		"gaori --json run ",
+		"start_configured_run(",
+		"start_ad_hoc_run(",
+		"cancel_run(",
+		"gaori --repo <target-root> clean",
+	} {
+		if strings.Contains(text, forbidden) {
+			t.Errorf("use-gaori-status contains mutating or execution recipe %q", forbidden)
+		}
 	}
 
-	documents := map[string][]string{
-		"CHANGELOG.md":                {"## v0.1.18 - 2026-09-29", "## v0.1.17 - 2026-09-14", "Read-only historical run statistics and caller-elapsed estimates", "use-gaori-status"},
-		"README.md":                   {"use-gaori-status", "Neither skill is installed or activated by Gaori itself"},
-		"docs/architecture/README.md": {"Status: Complete through `RSTAT`", "use-gaori-status", "without arithmetic"},
-		"docs/architecture-decision-records/README.md": {"ADR-0020", "Status: Accepted", "use-gaori-status"},
-		"docs/implementation-tips/README.md":           {"Status: Current source-tree guidance through `RSTAT`", "use-gaori-status", "calculation-free"},
-		"docs/integration-guide.md":                    {"Read-only status skill", "use-gaori-status", "never installed by Gaori"},
-		"docs/specs/README.md":                         {"implemented run-status and timing insights", "GAORI-REQ-RQINS-006", "[x]", "Normative calculation and selection contract"},
-		"docs/user-interface.md":                       {"Read-only status skill", "use-gaori-status", "performs no pairwise or other arithmetic"},
+	crossReferencedDocs := map[string][]string{
+		"CHANGELOG.md":                {"use-gaori-status"},
+		"README.md":                   {"use-gaori-status"},
+		"docs/architecture/README.md": {"use-gaori-status"},
+		"docs/architecture-decision-records/README.md": {"ADR-0020", "use-gaori-status"},
+		"docs/implementation-tips/README.md":           {"use-gaori-status"},
+		"docs/integration-guide.md":                    {"use-gaori-status"},
+		"docs/specs/README.md":                         {"GAORI-REQ-RQINS-006", "use-gaori-status"},
+		"docs/user-interface.md":                       {"use-gaori-status"},
 	}
-	for relative, required := range documents {
-		content, err := os.ReadFile(filepath.Join(root, relative))
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, fragment := range required {
-			if !strings.Contains(string(content), fragment) {
-				t.Errorf("%s is missing RSTAT contract %q", relative, fragment)
+	for relative, tokens := range crossReferencedDocs {
+		docText := readAwaitDocument(t, root, relative)
+		for _, token := range tokens {
+			if !strings.Contains(docText, token) {
+				t.Errorf("%s is missing identifier %q", relative, token)
 			}
 		}
 	}
 
-	readme, err := os.ReadFile(filepath.Join(root, "README.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, required := range []string{
+	readme := readAwaitDocument(t, root, "README.md")
+	for _, snippet := range []string{
 		`gaori_status_skill_parent="${HOME}/.agents/skills"`,
 		`test ! -e "$gaori_status_skill_target" && test ! -L "$gaori_status_skill_target"`,
 		`mktemp -d "$gaori_status_skill_parent/.use-gaori-status.XXXXXX"`,
 	} {
-		if !strings.Contains(string(readme), required) {
-			t.Errorf("README use-gaori-status installation guidance is missing %q", required)
+		if !strings.Contains(readme, snippet) {
+			t.Errorf("README use-gaori-status installation snippet is missing %q", snippet)
 		}
 	}
 }

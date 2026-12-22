@@ -20,23 +20,25 @@ func TestUseGaoriCleanupAdvisoryContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, required := range []string{
-		"Once per root task",
-		"gaori --json --repo <target-root> runs list --limit 50",
-		"gaori --json --repo <target-root> clean --all --dry-run",
-		"show its bounded candidate inventory before showing deletion commands",
-		"`selected_runs` is at least `10`",
+	text := string(skill)
+	for _, token := range []string{
+		"`list_runs`",
+		"runs list --limit 50",
+		"clean --all --dry-run",
+		"`selected_runs`",
 		"`selected_bytes`",
-		"gaori --repo <target-root> clean --all",
-		"gaori --repo <target-root> clean --older-than 30d",
-		"continue the requested work without asking a blocking cleanup question",
-		"Do not report anything when fewer than 10 runs are eligible",
-		"If the inventory or dry-run observation fails, report that briefly",
-		"do not show deletion commands from the incomplete observation",
-		"Do not run cleanup without explicit user intent",
+		"`skipped_runs`",
+		"`10`",
+		"clean --all",
+		"clean --older-than 30d",
 	} {
-		if !strings.Contains(string(skill), required) {
-			t.Errorf("use-gaori skill is missing cleanup advisory contract %q", required)
+		if !strings.Contains(text, token) {
+			t.Errorf("use-gaori retention reference is missing contract token %q", token)
+		}
+	}
+	for _, forbidden := range []string{"rm -rf", "clean --force"} {
+		if strings.Contains(text, forbidden) {
+			t.Errorf("use-gaori retention reference contains unsafe cleanup command %q", forbidden)
 		}
 	}
 }

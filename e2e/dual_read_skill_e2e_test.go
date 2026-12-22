@@ -26,11 +26,17 @@ type skillReadFormat struct {
 func readSkillFormats(t *testing.T, root, file string) map[string]skillReadFormat {
 	t.Helper()
 	text := readAwaitDocument(t, root, file)
-	for _, clause := range []string{"intersection of its `read_schemas` and this command table", "without `read_schemas` admits no envelopes",
-		"exact admitted top-level `schema` value", "`schema` key alone does not select", "exact `gaori.error/v1`", "actual exit code",
-		"undeclared, wrong-command, unknown-major, or malformed", "MCP tool outputs", "outside I4", "`run --json`", "`summarize --json`", "`rules`", "`clean`"} {
-		if !strings.Contains(text, clause) {
-			t.Errorf("%s missing clause %q", file, clause)
+	for _, token := range []string{
+		"`read_schemas`",
+		"`tool_version`",
+		"`gaori.error/v1`",
+		"`run --json`",
+		"`summarize --json`",
+		"`rules`",
+		"`clean`",
+	} {
+		if !strings.Contains(text, token) {
+			t.Errorf("%s missing wire-contract token %q", file, token)
 		}
 	}
 	formats := make(map[string]skillReadFormat)

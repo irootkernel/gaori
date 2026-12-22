@@ -426,7 +426,7 @@ def campaign(binary, root):
                   "metric": "proc_pid_rusage v4 ri_lifetime_max_phys_footprint before waitpid; bytes, Gaori PID only",
                   "row_watchdog_seconds": WATCHDOG, "mcp_session_seconds": MCP_SESSION, "progress_seconds": PROGRESS,
                   "rows": list(ROWS), "sizes_mib": list(SIZES), "threshold": "none (observation only)",
-                  "command": "make test-memory"}
+                  "command": "make test-deploy-e2e"}
     print(json.dumps(provenance), flush=True)
     # One fresh invocation per row and size; no medians, pooling or retries.
     for row in ROWS:

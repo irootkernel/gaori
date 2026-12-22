@@ -40,7 +40,7 @@ repository development tools.
 ```sh
 make build
 make test
-make test-memory
+make test-deploy
 scripts/dev-toolchain exec -- go version
 scripts/dev-toolchain python scripts/gaori-toolchain --toolchain-status
 scripts/dev-toolchain release-python /absolute/path/to/inspect_release_notes.py --help

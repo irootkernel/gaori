@@ -79,7 +79,7 @@ A raw-stage failure publishes no new derived evidence; older fixed-path files
 may remain and do not prove the failed attempt completed.
 
 Ordinary tests use small deterministic fixtures and retained-state assertions.
-`make test-memory` separately runs the finite built-binary complete-log resource
+`make test-deploy` (`make test-deploy-e2e`, formerly `make test-memory`) runs the finite built-binary complete-log resource
 smoke under [`TESTING.md`](../../TESTING.md#separate-memory-campaign). Never infer bounded
 memory from cumulative allocations, child-process memory or a generic early
 match alone. Keep synthetic raw logs, temporary directories and runtime evidence
@@ -129,7 +129,7 @@ progress milestone was needed because every wait finished within 10 seconds.
 
 Applicability: these measurements qualify the historical LOMEM candidate only.
 FLOG-009's complete-log analysis is not flat-memory, so this campaign does not
-qualify or gate it; since FLOG-012, `make test-memory` runs the complete-log
+qualify or gate it; `make test-deploy` (`make test-deploy-e2e`, introduced in FLOG-012 as `make test-memory`) runs the complete-log
 resource smoke instead.
 
 The first complete campaign on 2026-09-27 passed: `make test-memory` exited `0`
@@ -484,7 +484,7 @@ Raw-log policy is fixed: raw logs remain original local evidence and are not red
 
 ## Testing guidance
 
-The root [`TESTING.md`](../../TESTING.md) is the canonical test contract. Use `make test` for the complete serial gate, or `make test-prepare`, `make test-unit`, `make test-int`, and `make test-e2e` for its individual stages. Repository documentation and traceability checks run through `make guardrails`; they are not black-box E2E scenarios.
+The root [`TESTING.md`](../../TESTING.md) is the canonical test contract. Use `make test` for the routine serial development gate (`test-prepare` -> `test-unit` -> `test-int` -> `test-e2e`, delegating to `test-e2e-system` because Gaori has no UI surface) and `make test-deploy` (`test-deploy-e2e`, ordered `unit` -> `int` -> `e2e` across present deploy suites) for heavy verification at epic/initiative closeout and release cutting. Unit and integration stages never access the network; deploy-tier separation is governed by execution weight and cadence rather than offline versus online connectivity (no `test-offline` target exists). Repository documentation and traceability checks run through `make guardrails`; they are not black-box E2E scenarios.
 
 Tests should cover:
 
@@ -533,8 +533,8 @@ Place each check at the lowest test layer that proves its contract while keeping
 
 E2E binary sharing, package allowlist, and concurrency boundaries:
 
-- `e2e.buildBinary` lazily compiles `./cmd/gaori` once per `test-e2e` process via `sync.OnceValues` into a package-owned temporary directory removed by `TestMain`, propagating any compile error cleanly to every calling test. This keeps `gaori` builds at `0` during `make guardrails` and `4` total during `make test` (`1` `make build` in `test-prepare`, `1` shared lazy `buildBinary` in `test-e2e`, and `2` real `make install` / `make install-toolchain` builds in `TestMakeInstallTargetsAndResolver`, plus `1` pinned `scripts/dev-toolchain go` build for the detached `Setsid` helper). Passing a pre-built `GAORI_TEST_BINARY` from `Makefile` into `test-e2e` and adding an undefined `test-offline` Make target were intentionally rejected so `go test ./e2e` remains self-contained and respects the four-stage contract in `TESTING.md`.
-- `Makefile` lists `UNIT_PACKAGES` explicitly rather than `./internal/...`, so any new internal package with `*_test.go` (such as `./internal/testkit`) must be registered in `UNIT_PACKAGES` in the same change.
+- `e2e.buildBinary` lazily compiles `./cmd/gaori` once per `test-e2e-system` process via `sync.OnceValues` into a package-owned temporary directory removed by `TestMain`, propagating any compile error cleanly to every calling test. This keeps `gaori` builds at `0` during `make guardrails` and `4` total during `make test` (`1` `make build` in `test-prepare`, `1` shared lazy `buildBinary` in `test-e2e-system`, and `2` real `make install` / `make install-toolchain` builds in `TestMakeInstallTargetsAndResolver`, plus `1` pinned `scripts/dev-toolchain go` build for the detached `Setsid` helper). Passing a pre-built `GAORI_TEST_BINARY` from `Makefile` into `test-e2e-system` was intentionally rejected so `go test ./e2e` remains self-contained, and no `test-offline` target exists because routine `make test` versus `make test-deploy` separation in `TESTING.md` is governed by execution weight and cadence rather than offline/online status.
+- `Makefile` lists `UNIT_PACKAGES`, `INTEGRATION_PACKAGES`, `E2E_PACKAGES`, and `DEPLOY_E2E_PACKAGES` explicitly rather than `./internal/...`, and `TestRepositoryTestStageClassification` mechanically enforces complete test-package tier ownership (including `//go:build !integration` vs. `//go:build integration` single-stage separation in dual-stage packages), `.gaori/tester.yaml` command/timeout parity, and repository Markdown relative-link and heading-anchor reachability during `make guardrails`.
 - Nineteen isolated E2E scenarios were converted to `t.Parallel()` under `-parallel=4`, while four scenarios intentionally remain serial to avoid toolchain compilation spikes and scheduler-induced timing jitter: `TestMakeInstallTargetsAndResolver`, `TestBinaryRunningMarkerLockContentionAndDescendantNonInheritance`, `TestBinaryMCPSignalsShutDownServerAndProcessGroup`, and `TestBinaryMCPEOFCancelsActiveProcessGroup`.
 
 Failure-only diagnostic preservation:
@@ -565,6 +565,7 @@ Before the next release tag, verify all of the following:
 
 - `go build ./cmd/gaori`
 - `make test`
+- `make test-deploy`
 - `make install` and `make install-toolchain` in isolated temporary roots, including installed-version and resolver checks
 - configured run smoke test
 - ad-hoc run smoke test

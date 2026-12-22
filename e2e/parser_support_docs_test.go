@@ -16,12 +16,8 @@ func TestParserSupportDocumentationContract(t *testing.T) {
 	matrix := readParserSupportDocument(t, root, "docs/parser-support.md")
 	// The code-owned catalog is the support-tier source of truth; the operator
 	// matrix must render exactly one row per catalog entry with a matching tier.
-	// Deriving expectations from the catalog makes any drift between the shared
-	// registry and the documented matrix fail here instead of passing silently.
-	// Parity covers label and tier, the fields the matrix renders: its Output
-	// column is display copy, not the stable output_family identifier. The
-	// output_family mapping itself is anchored by the registry unit test.
-	var supported, experimental int
+	var supported int
+	var experimentalLabels []string
 	for _, entry := range extract.ParserCatalog() {
 		var row string
 		switch entry.Tier {
@@ -29,7 +25,7 @@ func TestParserSupportDocumentationContract(t *testing.T) {
 			supported++
 			row = "`" + entry.Label + "` | Supported |"
 		case extract.ParserTierExperimental:
-			experimental++
+			experimentalLabels = append(experimentalLabels, entry.Label)
 			row = "`" + entry.Label + "` | Experimental |"
 		default:
 			t.Fatalf("catalog entry %s has unknown tier %q", entry.Label, entry.Tier)
@@ -41,8 +37,8 @@ func TestParserSupportDocumentationContract(t *testing.T) {
 	if count := strings.Count(matrix, " | Supported |"); count != supported {
 		t.Errorf("parser support matrix has %d Supported rows, want %d", count, supported)
 	}
-	if count := strings.Count(matrix, " | Experimental |"); count != experimental {
-		t.Errorf("parser support matrix has %d Experimental rows, want %d", count, experimental)
+	if count := strings.Count(matrix, " | Experimental |"); count != len(experimentalLabels) {
+		t.Errorf("parser support matrix has %d Experimental rows, want %d", count, len(experimentalLabels))
 	}
 
 	for _, relative := range []string{
@@ -61,17 +57,21 @@ func TestParserSupportDocumentationContract(t *testing.T) {
 			t.Errorf("README repeats full parser matrix row %q", detailedRow)
 		}
 	}
-	if !strings.Contains(readme, "`dart-test`, `dotnet-test`, `gradle-test`, and `patrol` are currently Experimental") {
-		t.Error("README does not disclose the Experimental parser labels")
+	for _, surface := range []string{"README.md", "skills/use-gaori/references/authoring.md"} {
+		text := readParserSupportDocument(t, root, surface)
+		if !strings.Contains(text, "Experimental") {
+			t.Errorf("%s does not disclose Experimental parser tier", surface)
+		}
+		for _, label := range experimentalLabels {
+			if !strings.Contains(text, "`"+label+"`") {
+				t.Errorf("%s does not list Experimental parser label `%s` from extract.ParserCatalog()", surface, label)
+			}
+		}
 	}
 
 	requirements := readParserSupportDocument(t, root, "docs/specs/README.md")
 	if !strings.Contains(requirements, "GAORI-REQ-RQEXT-009") {
 		t.Error("requirements do not define parser support tiers")
-	}
-	authoring := readParserSupportDocument(t, root, "skills/use-gaori/references/authoring.md")
-	if !strings.Contains(authoring, "`dart-test`, `dotnet-test`, `gradle-test`, and `patrol` are Experimental") {
-		t.Error("use-gaori authoring guidance does not disclose Experimental parsers")
 	}
 }
 

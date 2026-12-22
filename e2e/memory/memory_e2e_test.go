@@ -27,8 +27,8 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// The finite resource smoke is separately invoked by make test-memory. It uses
-// a production binary and measures that process, never this harness.
+// The finite resource smoke is invoked by make test-deploy (via test-deploy-e2e).
+// It uses a production binary and measures that process, never this harness.
 func TestBinaryMemoryCampaign(t *testing.T) {
 	root, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
