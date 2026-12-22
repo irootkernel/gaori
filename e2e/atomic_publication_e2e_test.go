@@ -13,6 +13,7 @@ import (
 
 	"github.com/irootkernel/gaori/internal/artifacts"
 	"github.com/irootkernel/gaori/internal/model"
+	"github.com/irootkernel/gaori/internal/testkit"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -20,7 +21,7 @@ func TestBinaryAtomicPublicationAndAttemptIDAcrossEntrypoints(t *testing.T) {
 	t.Parallel()
 	root := projectRoot(t)
 	bin := buildBinary(t, root)
-	repo := t.TempDir()
+	repo := testkit.NewRepoDir(t)
 	if err := os.MkdirAll(filepath.Join(repo, ".gaori"), 0o755); err != nil {
 		t.Fatal(err)
 	}

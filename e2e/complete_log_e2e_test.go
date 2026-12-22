@@ -19,6 +19,7 @@ import (
 	"github.com/irootkernel/gaori/internal/artifacts"
 	"github.com/irootkernel/gaori/internal/model"
 	"github.com/irootkernel/gaori/internal/safety"
+	"github.com/irootkernel/gaori/internal/testkit"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -78,6 +79,7 @@ func assertCompleteLogEvidence(t *testing.T, repo string, result binaryRunResult
 
 func writeCompleteLogConfig(t *testing.T, repo, command string) {
 	t.Helper()
+	testkit.PreserveRunsOnFailure(t, repo)
 	if err := os.MkdirAll(filepath.Join(repo, ".gaori"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -315,7 +317,7 @@ func TestBinaryDenseGoCargoCandidates(t *testing.T) {
 	} {
 		t.Run(tc.parser, func(t *testing.T) {
 			t.Parallel()
-			repo := t.TempDir()
+			repo := testkit.NewRepoDir(t)
 			text, kept := tc.log(16384)
 			if err := os.WriteFile(filepath.Join(repo, "dense.log"), []byte(text), 0o600); err != nil {
 				t.Fatal(err)

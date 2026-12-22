@@ -17,6 +17,7 @@ import (
 	"github.com/irootkernel/gaori/internal/insights"
 	"github.com/irootkernel/gaori/internal/model"
 	"github.com/irootkernel/gaori/internal/safety"
+	"github.com/irootkernel/gaori/internal/testkit"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -29,6 +30,7 @@ func boundedPipelineFixture(label string) []byte {
 
 func writeBoundedPipelineConfig(t *testing.T, repo, command string) {
 	t.Helper()
+	testkit.PreserveRunsOnFailure(t, repo)
 	if err := os.MkdirAll(filepath.Join(repo, ".gaori"), 0700); err != nil {
 		t.Fatal(err)
 	}

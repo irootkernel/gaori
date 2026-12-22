@@ -16,13 +16,14 @@ import (
 	"time"
 
 	"github.com/irootkernel/gaori/internal/model"
+	"github.com/irootkernel/gaori/internal/testkit"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestBinaryRunningMarkerLockContentionAndDescendantNonInheritance(t *testing.T) {
 	root := projectRoot(t)
 	bin := buildBinary(t, root)
-	repo := t.TempDir()
+	repo := testkit.NewRepoDir(t)
 
 	// Build a tiny helper binary that spawns a detached (Setsid) sleeping
 	// descendant, writes its PID to a file, waits for a release file, and exits.

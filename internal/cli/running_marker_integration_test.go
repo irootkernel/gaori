@@ -22,6 +22,7 @@ import (
 	"github.com/irootkernel/gaori/internal/insights"
 	"github.com/irootkernel/gaori/internal/model"
 	"github.com/irootkernel/gaori/internal/runner"
+	"github.com/irootkernel/gaori/internal/testkit"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -40,7 +41,7 @@ func TestFixedSlotSynchronizedDualWritersAndSummarizeContention(t *testing.T) {
 		t.Skip("fixed-slot flock contention enforcement is Unix-only")
 	}
 
-	repo := t.TempDir()
+	repo := testkit.NewRepoDir(t)
 	if err := os.MkdirAll(filepath.Join(repo, ".gaori"), 0o755); err != nil {
 		t.Fatal(err)
 	}

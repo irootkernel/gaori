@@ -183,12 +183,12 @@ Each item below is a verified repository guardrail or specification constraint t
 
 Wall-clock timings are recorded as before/after observations rather than rigid numeric pass/fail gates (per Master's direction to avoid over-verification or compromising `GAORI-REQ-RQLOG-009` coverage); structural invariants (`gaori` compilation count, zero E2E flakes across `-count=3`, `139` traceability rows, and `RQLOG`/`RQINS` coverage) remain strict gates.
 
-| Metric | Baseline (Before, cold) | Observed through `TPYRM-002` (warm build cache, `-count=1`) | Structural invariant / Verification method |
+| Metric | Baseline (Before, cold) | Observed through `TPYRM-003` (warm build cache, `-count=1`) | Structural invariant / Verification method |
 | --- | --- | --- | --- |
 | `gaori` binary compilations during `make test` | `58` (`1` prepare + `55` `buildBinary` + `2` `make install*` tests; plus `1` auxiliary `Setsid` helper build) | `4` (`1` prepare + `1` lazy `sync.OnceValues` `buildBinary` + `2` `make install*`; `0` builds during `make guardrails`, plus `1` pinned `Setsid` helper build) | Strict invariant: `4` `gaori` builds (`0` during `make guardrails`) |
 | `cli.TestSummarizeIntegratedInferenceMatchesLegacy` elapsed | `108.17s` | `1.65s` isolated package wall (`~0.63s` test body, `-race -count=1`) | Full 17-parser matrix verified in `internal/extract.TestBoundedInferenceDifferential` |
 | `cli.TestRulesTestReportsCompleteFixtureResults` elapsed | `11.70s` | `2.88s` isolated package wall (`1.70s` `pass/json`, `1.64s` `pass/human`, `-race -count=1`) | Retains 1x JSON + 1x human untruncated `>1 MiB` signature check (`GAORI-REQ-RQLOG-011`) |
-| Stage wall-clock (`test-prepare` / `test-unit` / `test-int` / `test-e2e`) | `40.90s` / `151.88s` / `16.83s` / `100.43s` | `6.92s` (warm) / `19.43s` (`TPYRM-001`) / `12.90s` (`TPYRM-001`; critical path is untouched `GAORI-REQ-RQLOG-009` `TestCompleteLogAnalysisConfiguredAndAdHoc` at `13.17s` max) / `13.71s` (`12.13s` pkg; `-count=3 -parallel=4` `33.05s`, `0` flakes) | Stage runs via `scripts/dev-toolchain`; final cold and warm totals recorded in `TPYRM-005` |
+| Stage wall-clock (`test-prepare` / `test-unit` / `test-int` / `test-e2e`) | `40.90s` / `151.88s` / `16.83s` / `100.43s` | `8.21s` (warm) / `24.58s` (`11` pkgs incl. `internal/testkit`) / `20.22s` (critical path `TestCompleteLogAnalysisConfiguredAndAdHoc`) / `13.49s` (`12.12s` pkg; `-count=3 -parallel=4` `33.05s`, `0` flakes recorded in `TPYRM-002`) | Stage runs via `scripts/dev-toolchain`; final cold and warm totals recorded in `TPYRM-005` |
 | Total `make test` wall-clock | `310.04s` cold | Pending `TPYRM-005` | Final cold and warm full `make test` measurements recorded at `TPYRM-005` |
 
 ## Required actions

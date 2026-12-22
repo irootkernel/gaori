@@ -19,6 +19,7 @@ import (
 	"github.com/irootkernel/gaori/internal/model"
 	"github.com/irootkernel/gaori/internal/runner"
 	"github.com/irootkernel/gaori/internal/safety"
+	"github.com/irootkernel/gaori/internal/testkit"
 )
 
 // TestCompleteLogAnalysisConfiguredAndAdHoc runs real children through both CLI
@@ -45,7 +46,7 @@ func TestCompleteLogAnalysisConfiguredAndAdHoc(t *testing.T) {
 		for _, tc := range cases {
 			t.Run(fmt.Sprintf("%s/%s", mode, tc.name), func(t *testing.T) {
 				t.Parallel()
-				repo := t.TempDir()
+				repo := testkit.NewRepoDir(t)
 				if err := os.WriteFile(filepath.Join(repo, "input.log"), []byte(tc.raw), 0o600); err != nil {
 					t.Fatal(err)
 				}
@@ -120,7 +121,7 @@ func boundaryLog(size int) string {
 // the repo, run result, decoded summary and status, and the preserved raw bytes.
 func runCompleteLogSurface(t *testing.T, surface, raw, command, config string) (string, runResult, model.Summary, model.Status, []byte) {
 	t.Helper()
-	repo := t.TempDir()
+	repo := testkit.NewRepoDir(t)
 	if err := os.WriteFile(filepath.Join(repo, "input.log"), []byte(raw), 0o600); err != nil {
 		t.Fatal(err)
 	}

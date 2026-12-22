@@ -18,6 +18,7 @@ import (
 	"github.com/irootkernel/gaori/internal/insights"
 	"github.com/irootkernel/gaori/internal/model"
 	"github.com/irootkernel/gaori/internal/safety"
+	"github.com/irootkernel/gaori/internal/testkit"
 )
 
 var (
@@ -184,7 +185,7 @@ func TestBinaryConfiguredRunAndExcerpt(t *testing.T) {
 	t.Parallel()
 	root := projectRoot(t)
 	bin := buildBinary(t, root)
-	repo := t.TempDir()
+	repo := testkit.NewRepoDir(t)
 	if err := os.MkdirAll(filepath.Join(repo, ".gaori", "tester"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -1078,6 +1079,7 @@ func writeE2EConfig(t *testing.T, repo, script string) {
 
 func writeE2EConfigWithParser(t *testing.T, repo, parser, script string) {
 	t.Helper()
+	testkit.PreserveRunsOnFailure(t, repo)
 	if err := os.MkdirAll(filepath.Join(repo, ".gaori"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -1272,7 +1274,7 @@ func TestBinaryRunInsightsAreArtifactBackedAndReadOnly(t *testing.T) {
 	t.Parallel()
 	root := projectRoot(t)
 	bin := buildBinary(t, root)
-	repo := t.TempDir()
+	repo := testkit.NewRepoDir(t)
 	if err := os.MkdirAll(filepath.Join(repo, ".gaori"), 0o755); err != nil {
 		t.Fatal(err)
 	}

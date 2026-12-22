@@ -23,11 +23,12 @@ import (
 	"github.com/irootkernel/gaori/internal/model"
 	"github.com/irootkernel/gaori/internal/runner"
 	"github.com/irootkernel/gaori/internal/safety"
+	"github.com/irootkernel/gaori/internal/testkit"
 )
 
 func TestConfiguredRunPersistsGitProvenance(t *testing.T) {
 	t.Parallel()
-	repo := t.TempDir()
+	repo := testkit.NewRepoDir(t)
 	if err := os.MkdirAll(filepath.Join(repo, ".gaori"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +79,7 @@ func runCLIGit(t *testing.T, repo string, args ...string) string {
 
 func TestConfiguredRunAndExcerpt(t *testing.T) {
 	t.Parallel()
-	repo := t.TempDir()
+	repo := testkit.NewRepoDir(t)
 	if err := os.MkdirAll(filepath.Join(repo, ".gaori", "tester"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -886,6 +887,7 @@ func writeExcerptSummary(t *testing.T, dir, reference string) string {
 
 func writeMarkerCommandConfig(t *testing.T, repo, commandID string) {
 	t.Helper()
+	testkit.PreserveRunsOnFailure(t, repo)
 	if err := os.MkdirAll(filepath.Join(repo, ".gaori"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -1355,6 +1357,7 @@ func TestRunAndSummarizeSelectRulesByAllTags(t *testing.T) {
 
 func writeTagSelectorFixture(t *testing.T, repo string) string {
 	t.Helper()
+	testkit.PreserveRunsOnFailure(t, repo)
 	rulesDir := filepath.Join(repo, ".gaori", "tester", "rules")
 	if err := os.MkdirAll(rulesDir, 0o755); err != nil {
 		t.Fatal(err)
