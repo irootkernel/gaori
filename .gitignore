@@ -23,3 +23,4 @@ bin/
 .ouroboros/
 
 /.toolchains/
+_artifacts/

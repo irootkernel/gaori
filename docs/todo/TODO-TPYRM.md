@@ -122,7 +122,7 @@ Eliminate unit and integration test bottlenecks with **zero production code modi
 - Right-size `extract.TestDetectParsersScansCompleteInput` (`264 KiB` > `rawevidence.WindowBytes`) with subtest `t.Parallel()` and slim duplicate 17-parser passes in `cli.TestParsersDetectScansCompleteRawLog`.
 - Confirm or add explicit `>1 MiB` single-physical-line rule coverage in `internal/extract` (`GAORI-REQ-RQLOG-009`, `RQLOG-011`), and slim redundant giant-buffer repetitions in `cli.TestRulesTestReportsCompleteFixtureResults` while **retaining one JSON output check and one human-text output check for the untruncated `>1 MiB` signature** (`GAORI-REQ-RQLOG-011`).
 - Add subtest `t.Parallel()` to `cli.TestBoundedInferenceMatchesSummarizeStatus`, `extract.TestBoundedInferenceGrowth`, `extract.TestCargoNameMembershipMatchesLegacy` (keeping both `4,096` and `16,384` candidate counts intact per `GAORI-REQ-RQLOG-014`), and `cli.TestSummarizePreservesSourceAliases`.
-- Replace ambient host `python3` in `cli.TestOversizedFailedRunPreservesRawLog` and guard `chmod 0000` permission tests cleanly when `os.Geteuid() == 0`.
+- Replace ambient host `python3` in `cli.TestOversizedFailedRunPreservesRawLog` (no `chmod 0000` permission test exists in the repository, so no `UID 0` chmod guard was needed).
 
 Verify with `make test-prepare`, `make test-unit`, and `make test-int` (`-race -count=1`), recording observed before/after timings (wall-clock measurements are observations, not rigid pass/fail gates).
 
@@ -160,7 +160,7 @@ Verify `nil`/zero-default production parity with focused unit tests and pass a c
 Complete quantitative before/after benchmarking, self-hosted `gaori` telemetry verification, durable documentation promotion, and closeout preparation:
 - Measure observed cold-cache and warm-cache timings across all four stages (`test-prepare`, `test-unit`, `test-int`, `test-e2e`) via `scripts/dev-toolchain`.
 - Dogfood `./bin/gaori run test-unit` / `test-int` / `test-e2e` against existing `.gaori/tester.yaml` commands and verify historical aggregation via `./bin/gaori runs stats`.
-- Promote durable contributor testing/seam notes and measured before/after figures to `docs/implementation-tips/README.md` (and any final benchmark cross-reference in `TESTING.md`), and verify `make test`, Markdown link/anchor checks, and `git --no-pager diff --check`. Epic closeout (deleting `docs/todo/TODO-TPYRM.md`, updating `docs/todo/README.md` and `docs/README.md`, and replacing `Detailed SOT` with `Canonical Outcomes` in `docs/roadmap/README.md`) follows whole-epic validation and Master's acceptance.
+- Promote durable contributor testing/seam notes and measured before/after figures to `docs/implementation-tips/README.md` (and any final benchmark cross-reference in `TESTING.md`), and verify `make test`, Markdown link/anchor checks, and `git --no-pager diff --check`. Epic closeout (deleting `docs/todo/TODO-TPYRM.md`, updating `docs/todo/README.md` and `docs/README.md`, replacing `Detailed SOT` with `Canonical Outcomes` in `docs/roadmap/README.md`, and replacing the four `TPYRM-001`..`TPYRM-004` dossier links in `docs/roadmap/README.md` with durable canonical links) follows whole-epic validation and Master's acceptance.
 
 ## Review items and guardrail traps
 

@@ -178,9 +178,10 @@ and `TestSummarizeInferenceUsesOwnedImport` pin containment, failure closure,
 descriptor cleanup and the single source-open contract.
 `internal/extract.TestBoundedInferenceDifferential` compares all 17 registry labels
 against capped legacy fixtures in memory, including early/late signals, `64 KiB`
-long whitespace, ANSI, split UTF-8+ANSI, and chunk-width partitions (`32,765`
-bytes), while `TestSummarizeIntegratedInferenceMatchesLegacy` verifies four
-representative parser families (`generic`, `vitest`, `go-test`, `patrol`) through
+long whitespace, ANSI, and split UTF-8+ANSI inputs, plus chunk-width partitions
+(`32,765` bytes) on the representative and large-input matrices, while
+`TestSummarizeIntegratedInferenceMatchesLegacy` verifies four representative parser
+families (`generic`, `vitest`, `go-test`, `patrol`) through
 the file importer and atomic artifact publication path. The whole-log `RawLogBytes`
 field and production `extract.Process` and `artifacts.WriteRawLog` adapters
 have been removed. Extraction fixtures adapt to snapshots only in test code;
