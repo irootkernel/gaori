@@ -67,9 +67,29 @@ type materializationSource uint8
 type extractionProcessor func(rawevidence.Snapshot, model.RunOutput, []model.Rule) (model.RunOutput, error)
 type commandExecutor func(context.Context, string, string, []string, string, []string, int, io.Writer) (model.RunOutput, error)
 type executionPhase string
+type runtimeDeps struct {
+	// lookupEnv overrides os.LookupEnv for ambient context tests; nil uses os.LookupEnv.
+	lookupEnv func(string) (string, bool)
+}
+
+func defaultRuntimeDeps() runtimeDeps {
+	return runtimeDeps{
+		lookupEnv: os.LookupEnv,
+	}
+}
+
+func (d runtimeDeps) envLookup() func(string) (string, bool) {
+	if d.lookupEnv != nil {
+		return d.lookupEnv
+	}
+	return os.LookupEnv
+}
+
 type executionObserver struct {
 	phase    func(executionPhase)
 	redactor func(safety.Redactor)
+	// lookupEnv replaces os.LookupEnv for ambient context tests; nil uses os.LookupEnv.
+	lookupEnv func(string) (string, bool)
 	// openOwned replaces the rooted raw-artifact open for fault tests; nil uses
 	// the production rooted helper.
 	openOwned ownedOpener
@@ -99,6 +119,10 @@ func Main(args []string, stdout, stderr io.Writer) int {
 }
 
 func Run(args []string, stdout, stderr io.Writer, info BuildInfo) int {
+	return runWithDeps(args, stdout, stderr, info, defaultRuntimeDeps())
+}
+
+func runWithDeps(args []string, stdout, stderr io.Writer, info BuildInfo, deps runtimeDeps) int {
 	opts, remaining, err := parseGlobalOptions(args)
 	if err != nil {
 		return writeDispatchError(opts, stdout, stderr, info, err)
@@ -151,11 +175,11 @@ func Run(args []string, stdout, stderr io.Writer, info BuildInfo) int {
 
 	switch remaining[0] {
 	case "run":
-		return runCommand(opts, remaining[1:], stdout, stderr, runner.Execute)
+		return runCommand(opts, remaining[1:], stdout, stderr, runner.Execute, deps)
 	case "excerpt":
 		return excerptCommand(opts, remaining[1:], stdout, stderr, info)
 	case "summarize":
-		return summarizeCommand(opts, remaining[1:], stdout, stderr)
+		return summarizeCommand(opts, remaining[1:], stdout, stderr, deps)
 	case "clean":
 		return cleanCommand(opts, remaining[1:], stdout, stderr, time.Now().UTC())
 	case "runs":
@@ -356,7 +380,7 @@ func versionCommand(opts globalOptions, args []string, stdout, stderr io.Writer,
 	return 0
 }
 
-func runCommand(opts globalOptions, args []string, stdout, stderr io.Writer, execute commandExecutor) int {
+func runCommand(opts globalOptions, args []string, stdout, stderr io.Writer, execute commandExecutor, deps runtimeDeps) int {
 	parsed, err := parseRunArguments(args)
 	if err != nil {
 		writeLine(stderr, err)
@@ -413,7 +437,7 @@ func runCommand(opts globalOptions, args []string, stdout, stderr io.Writer, exe
 		req.CommandID = parsed.Rest[0]
 	}
 
-	result, exitCode, err := executeRun(req, execute)
+	result, exitCode, err := executeRun(req, execute, deps)
 	if err != nil {
 		writeLine(stderr, err)
 		return model.ExitCodeFor(err)
@@ -430,7 +454,7 @@ func runCommand(opts globalOptions, args []string, stdout, stderr io.Writer, exe
 	return exitCode
 }
 
-func summarizeCommand(opts globalOptions, args []string, stdout, stderr io.Writer) int {
+func summarizeCommand(opts globalOptions, args []string, stdout, stderr io.Writer, deps runtimeDeps) int {
 	fs := flag.NewFlagSet("summarize", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var tags stringList
@@ -464,7 +488,7 @@ func summarizeCommand(opts globalOptions, args []string, stdout, stderr io.Write
 		Tags:        tags,
 		Parser:      parser.value,
 	}
-	result, exitCode, err := executeSummarize(req, rest[0])
+	result, exitCode, err := executeSummarizeWithDeps(req, rest[0], fileImportIO(), deps)
 	if err != nil {
 		writeLine(stderr, err)
 		return model.ExitCodeFor(err)
@@ -481,10 +505,10 @@ func summarizeCommand(opts globalOptions, args []string, stdout, stderr io.Write
 	return exitCode
 }
 
-func executeRun(req model.RunRequest, execute commandExecutor) (runResult, int, error) {
+func executeRun(req model.RunRequest, execute commandExecutor, deps runtimeDeps) (runResult, int, error) {
 	ctx, stop := runner.NotifyInterrupts(context.Background())
 	defer stop()
-	return executeRunContext(ctx, req, execute, executionObserver{})
+	return executeRunContext(ctx, req, execute, executionObserver{lookupEnv: deps.envLookup()})
 }
 
 func executeRunContext(ctx context.Context, req model.RunRequest, execute commandExecutor, observe executionObserver) (runResult, int, error) {
@@ -512,7 +536,11 @@ func executeRunContext(ctx context.Context, req model.RunRequest, execute comman
 	var ambientRaw string
 	var ambientPresent bool
 	if !req.IgnoreAmbientContext {
-		ambientRaw, ambientPresent = os.LookupEnv("AQUARIUM_CONTEXT")
+		lookupEnv := observe.lookupEnv
+		if lookupEnv == nil {
+			lookupEnv = os.LookupEnv
+		}
+		ambientRaw, ambientPresent = lookupEnv("AQUARIUM_CONTEXT")
 	}
 	contextRefs, contextDiagnostic, err := safety.ResolveContextRefs(req.ContextRefs, ambientRaw, ambientPresent, redactor)
 	if err != nil {
@@ -653,7 +681,11 @@ func executeSummarize(req model.RunRequest, rawLogArg string) (runResult, int, e
 	return executeSummarizeWithIO(req, rawLogArg, fileImportIO())
 }
 
-func executeSummarizeWithIO(req model.RunRequest, rawLogArg string, files importIO) (result runResult, code int, resultErr error) {
+func executeSummarizeWithIO(req model.RunRequest, rawLogArg string, files importIO) (runResult, int, error) {
+	return executeSummarizeWithDeps(req, rawLogArg, files, defaultRuntimeDeps())
+}
+
+func executeSummarizeWithDeps(req model.RunRequest, rawLogArg string, files importIO, deps runtimeDeps) (result runResult, code int, resultErr error) {
 	if err := safety.ValidateExplicitContextRefs(req.ContextRefs); err != nil {
 		return runResult{}, 0, err
 	}
@@ -668,7 +700,7 @@ func executeSummarizeWithIO(req model.RunRequest, rawLogArg string, files import
 	var ambientRaw string
 	var ambientPresent bool
 	if !req.IgnoreAmbientContext {
-		ambientRaw, ambientPresent = os.LookupEnv("AQUARIUM_CONTEXT")
+		ambientRaw, ambientPresent = deps.envLookup()("AQUARIUM_CONTEXT")
 	}
 	contextRefs, contextDiagnostic, err := safety.ResolveContextRefs(req.ContextRefs, ambientRaw, ambientPresent, redactor)
 	if err != nil {

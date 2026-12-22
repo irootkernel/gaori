@@ -212,6 +212,7 @@ func TestMCPCloseDrainReturnsDuringBlockedReload(t *testing.T) {
 		t.Fatal(err)
 	}
 	manager := newMCPManager(globalOptions{RepoRoot: repo})
+	manager.drainWait = 50 * time.Millisecond
 	entered := make(chan string, 1)
 	release := make(chan struct{})
 	released := false

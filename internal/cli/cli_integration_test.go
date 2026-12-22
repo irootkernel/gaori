@@ -588,7 +588,7 @@ func TestRawLogWriteFailureDoesNotPublishDerivedArtifacts(t *testing.T) {
 	}
 
 	var stdout, stderr bytes.Buffer
-	exitCode := runCommand(globalOptions{RepoRoot: repo, RunID: "write-failure"}, []string{"unit"}, &stdout, &stderr, execute)
+	exitCode := runCommand(globalOptions{RepoRoot: repo, RunID: "write-failure"}, []string{"unit"}, &stdout, &stderr, execute, runtimeDeps{})
 
 	if exitCode != int(model.ExitCodeArtifactError) {
 		t.Fatalf("expected artifact exit code %d, got %d stdout=%s stderr=%s", model.ExitCodeArtifactError, exitCode, stdout.String(), stderr.String())

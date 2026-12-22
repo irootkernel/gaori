@@ -155,8 +155,17 @@ type mcpManager struct {
 	repoRoot    string
 	configPath  string
 	outputDir   string
+	// drainWait overrides mcpDrainWait in tests; <= 0 uses mcpDrainWait.
+	drainWait time.Duration
 	// openOwned injects raw-reload faults in tests; nil uses production.
 	openOwned ownedOpener
+}
+
+func (m *mcpManager) effectiveDrainWait() time.Duration {
+	if m.drainWait > 0 {
+		return m.drainWait
+	}
+	return mcpDrainWait
 }
 
 func newMCPManager(opts globalOptions) *mcpManager {
@@ -309,7 +318,7 @@ func (m *mcpManager) close() {
 	for _, inv := range all {
 		inv.requestCancel()
 	}
-	drainCtx, cancelDrain := context.WithTimeout(context.Background(), mcpDrainWait)
+	drainCtx, cancelDrain := context.WithTimeout(context.Background(), m.effectiveDrainWait())
 	defer cancelDrain()
 	waitMCPInvocations(drainCtx, all)
 }

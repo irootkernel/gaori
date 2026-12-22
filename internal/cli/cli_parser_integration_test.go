@@ -343,7 +343,7 @@ func TestAdHocParserOptionValidationPreventsExecution(t *testing.T) {
 				return model.RunOutput{}, nil
 			}
 			var stdout, stderr bytes.Buffer
-			exitCode := runCommand(globalOptions{RepoRoot: repo}, test.args, &stdout, &stderr, execute)
+			exitCode := runCommand(globalOptions{RepoRoot: repo}, test.args, &stdout, &stderr, execute, runtimeDeps{})
 			if exitCode != int(model.ExitCodeConfigError) {
 				t.Fatalf("exit=%d stdout=%q stderr=%q", exitCode, stdout.String(), stderr.String())
 			}
@@ -380,7 +380,7 @@ func TestAdHocTimeoutSelection(t *testing.T) {
 				}, nil
 			}
 			var stdout, stderr bytes.Buffer
-			if exitCode := runCommand(globalOptions{RepoRoot: repo, JSON: true}, test.args, &stdout, &stderr, execute); exitCode != 0 {
+			if exitCode := runCommand(globalOptions{RepoRoot: repo, JSON: true}, test.args, &stdout, &stderr, execute, runtimeDeps{}); exitCode != 0 {
 				t.Fatalf("exit=%d stdout=%s stderr=%s", exitCode, stdout.String(), stderr.String())
 			}
 			if gotTimeout != test.wantTimeout {

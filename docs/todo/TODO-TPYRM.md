@@ -9,7 +9,7 @@ This dossier is planning guidance for an adopted internal test-engineering epic.
 
 ## Goal and purpose
 
-Eliminate duplicate cross-layer branch matrices, `54` redundant E2E `gaori` binary compilations, forced single-threaded E2E serialization, and avoidable multi-second test waits across Gaori's canonical four-stage gate (`test-prepare`, `test-unit`, `test-int`, `test-e2e`) without altering any public CLI/MCP contract, Git provenance behavior, exit code, artifact schema, digest input, or `os.Root`/symlink security boundary. Sequence pure test-layer wins ahead of production edits, preserve post-mortem `.gaori/runs/` diagnostics exclusively when a test fails, and open only the minimal verified internal seams (`lookupEnv`, `now`, `mcpDrainWait`) that remain worthwhile after test-only optimization is measured.
+Eliminate duplicate cross-layer branch matrices, `54` redundant E2E `gaori` binary compilations, forced single-threaded E2E serialization, and avoidable multi-second test waits across Gaori's canonical four-stage gate (`test-prepare`, `test-unit`, `test-int`, `test-e2e`) without altering any public CLI/MCP contract, Git provenance behavior, exit code, artifact schema, digest input, or `os.Root`/symlink security boundary. Sequence pure test-layer wins ahead of production edits, preserve post-mortem `.gaori/runs/` diagnostics exclusively when a test fails, and open only the minimal verified internal seams (`lookupEnv`, `mcpDrainWait`; `now` / `PreparePathsAt` omitted after re-measurement) that remain worthwhile after test-only optimization is measured.
 
 ## Measured baseline and diagnosis
 
@@ -183,13 +183,14 @@ Each item below is a verified repository guardrail or specification constraint t
 
 Wall-clock timings are recorded as before/after observations rather than rigid numeric pass/fail gates (per Master's direction to avoid over-verification or compromising `GAORI-REQ-RQLOG-009` coverage); structural invariants (`gaori` compilation count, zero E2E flakes across `-count=3`, `139` traceability rows, and `RQLOG`/`RQINS` coverage) remain strict gates.
 
-| Metric | Baseline (Before, cold) | Observed through `TPYRM-003` (warm build cache, `-count=1`) | Structural invariant / Verification method |
+| Metric | Baseline (Before, cold) | Observed through `TPYRM-004` (warm build cache, `-count=1`) | Structural invariant / Verification method |
 | --- | --- | --- | --- |
 | `gaori` binary compilations during `make test` | `58` (`1` prepare + `55` `buildBinary` + `2` `make install*` tests; plus `1` auxiliary `Setsid` helper build) | `4` (`1` prepare + `1` lazy `sync.OnceValues` `buildBinary` + `2` `make install*`; `0` builds during `make guardrails`, plus `1` pinned `Setsid` helper build) | Strict invariant: `4` `gaori` builds (`0` during `make guardrails`) |
-| `cli.TestSummarizeIntegratedInferenceMatchesLegacy` elapsed | `108.17s` | `1.65s` isolated package wall (`~0.63s` test body, `-race -count=1`) | Full 17-parser matrix verified in `internal/extract.TestBoundedInferenceDifferential` |
-| `cli.TestRulesTestReportsCompleteFixtureResults` elapsed | `11.70s` | `2.88s` isolated package wall (`1.70s` `pass/json`, `1.64s` `pass/human`, `-race -count=1`) | Retains 1x JSON + 1x human untruncated `>1 MiB` signature check (`GAORI-REQ-RQLOG-011`) |
-| Stage wall-clock (`test-prepare` / `test-unit` / `test-int` / `test-e2e`) | `40.90s` / `151.88s` / `16.83s` / `100.43s` | `8.21s` (warm) / `24.58s` (`11` pkgs incl. `internal/testkit`) / `20.22s` (critical path `TestCompleteLogAnalysisConfiguredAndAdHoc`) / `13.49s` (`12.12s` pkg; `-count=3 -parallel=4` `33.05s`, `0` flakes recorded in `TPYRM-002`) | Stage runs via `scripts/dev-toolchain`; final cold and warm totals recorded in `TPYRM-005` |
-| Total `make test` wall-clock | `310.04s` cold | Pending `TPYRM-005` | Final cold and warm full `make test` measurements recorded at `TPYRM-005` |
+| `cli.TestSummarizeIntegratedInferenceMatchesLegacy` elapsed | `108.17s` | `1.65s` isolated package wall (`~0.63s` test body, `-race -count=1`, `TPYRM-001`) | Full 17-parser matrix verified in `internal/extract.TestBoundedInferenceDifferential` |
+| `cli.TestRulesTestReportsCompleteFixtureResults` elapsed | `11.70s` | `2.88s` isolated package wall (`1.70s` `pass/json`, `1.64s` `pass/human`, `-race -count=1`, `TPYRM-001`) | Retains 1x JSON + 1x human untruncated `>1 MiB` signature check (`GAORI-REQ-RQLOG-011`) |
+| `cli.TestMCPCloseDrainReturnsDuringBlockedReload` elapsed | `3.08s` (`4.44s` pkg, post-`TPYRM-003`) | `0.10s` (`1.43s` pkg, `drainWait=50ms`, `3s` production default verified) | `nil`/zero-default parity verified in `internal/cli/seams_test.go`; `lookupEnv` parallelized `TestCLIContextRefsRunAndSummarize` (`0.46s` serial -> `0.11s` across 10 parallel subtests, keeping non-parallel subprocess env tests); `now` / `PreparePathsAt` omitted because `cleanCommand` already takes `now time.Time` and `artifacts.preparePathsAt` already has unit tests with zero clock sleeps in `internal/` |
+| Stage wall-clock (`test-prepare` / `test-unit` / `test-int` / `test-e2e`) | `40.90s` / `151.88s` / `16.83s` / `100.43s` | `7.38s` (warm) / `21.26s` (`11` pkgs) / `13.30s` / `13.27s` (`12.13s` pkg; `-count=3 -parallel=4` `33.05s`, `0` flakes recorded in `TPYRM-002`) | Stage runs via `scripts/dev-toolchain`; final cold and warm totals recorded in `TPYRM-005` |
+| Total `make test` wall-clock | `310.04s` cold | `55.22s` warm (`TPYRM-004`); final cold & warm benchmarks pending `TPYRM-005` | Final cold and warm full `make test` measurements recorded at `TPYRM-005` |
 
 ## Required actions
 
