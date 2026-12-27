@@ -2,37 +2,26 @@
 
 This file records concise shipped outcomes and the planned next stable release. Release notes before v0.1.15 remain under [`docs/releases/`](docs/releases/).
 
-## v0.2.0 - Unreleased
+## v0.2.1 - Unreleased
+
+Consolidates the untagged post-`v0.1.20` source deliveries (`LIVEM`, `OBSRV` Stages 1 and 2, `CTXRF`, and `TPYRM`, plus planned Sync Window 1 `WFFIX` P0 workflow remedies) into one Sync Window 1 release trajectory without intermediate `v0.1.21` or `v0.2.0` tags.
 
 ### Added
 
 - Accept repeatable `--context-ref <ref>` on CLI `run` and `summarize`, read CLI-only ambient `AQUARIUM_CONTEXT` (`{"v":1,"refs":[...]}` up to 4,096 bytes), and accept optional per-start `context_refs` on MCP `start_configured_run` and `start_ad_hoc_run` while `gaori mcp` ignores `AQUARIUM_CONTEXT` and strips it from spawned child commands (`ADR-0026`).
 - Store up to 16 validated opaque `context_refs` only in `status.json` (outside `status_hash` inputs) and `<command-id>.running.json` using a 72 KiB status/marker cap (`64 KiB` + `8 KiB` additive allowance), keeping `summary.json`, `summary_sha256`, and the 64 KiB summary evidence budget strictly invariant.
 - Add single-flag, config-free `runs list --context-ref <ref>` exact-match filtering (bound into keyset `--cursor` continuation across scopes and `--include-running`), surface recorded `context_refs` and bounded self `run_ref` (`aq:gaori:run:<native-id>` when `<= 187` bytes, omitted when `> 187` bytes) in `runs list` and `runs show`, advertise `"capabilities": ["context_refs"]` in `version --json` and `--version --json`, and synchronize the `use-gaori` and `use-gaori-status` skills.
+- Add opt-in CLI run scopes (`--scope standalone|scoped|all`, `--run-id <id>`) and marker liveness (`--include-running`) to `runs list`, `runs show` for terminal evidence and marker liveness, and run-addressed `excerpt` for digest-verified failure excerpts (both supporting `--attempt-id` binding and leaving raw logs unopened while `excerpt --summary` remains available locally).
+- Advertise all nine CLI read schemas in `read_schemas` alongside the 14 observation error codes in `version --json` and `--version --json`, and teach the four-host `use-gaori` and `use-gaori-status` skills to decode legacy flat CLI reads and admitted I4 envelopes by exact schema on AGY, Claude Code, Codex, and ZCode.
+- Version terminal status artifacts (`gaori-status.v1`), publish SHA-256 digests (`excerpt_sha256`) for retained excerpts, publish derived run and `summarize` artifacts atomically in strict order (`excerpts/*.log` -> `summary.md` -> `summary.json` -> `status.json`) through same-directory hidden temporary files inside `os.Root`, and emit a per-execution `attempt_id` in `summary.json` and `status.json` outside the ten `status_hash` inputs while keeping legacy artifacts readable without backfill (`ADR-0024`, `ADR-0025`).
+- Write a separate, non-authoritative, bounded redacted `<command-id>.running.json` marker before opening `raw.log` for CLI and MCP runs (unlinked conditionally via `os.SameFile` only after `status.json` publication succeeds, and retained unlocked as `abandoned` on post-publish error paths to preserve `GAORI-REQ-RQMEM-007`), and enforce Unix fixed-path `--run-id` single-writer serialization (`exit 3` on live contention for `run` and `summarize`, with `summarize` cleaning up stale unlocked markers only after `status.json` publication succeeds).
 
 ### Changed
 
 - Move the CLI observation reads to their nine advertised JSON schemas in one cutover. Success places the existing read payload under `data`; failures return a typed error on stdout with diagnostics on stderr. Run and summarize results and MCP tool payloads keep their existing formats.
 - Page `runs list` in both output modes with a default of 20, a maximum of 50, and selector-bound `--cursor` continuation. Reject `--limit 0` and use the same scope and native ID row format for all human listings. JSON rows also carry nullable liveness and run ID, and the Git provenance pair when recorded.
 - Require a regular summary file of at most 64 KiB for local `excerpt --summary` reads.
-- Keep both decoders in the four-host `use-gaori` and `use-gaori-status` skills so they can consume earlier flat reads and the newly advertised envelopes.
-
-## v0.1.21 - Unreleased
-
-### Added
-
-- Add opt-in CLI run scopes and marker liveness to `runs list`, preserving default flat JSON and `--limit 0` behavior.
-- Teach the source-distributed `use-gaori` and `use-gaori-status` skills to decode legacy flat CLI reads and admitted I4 envelopes by exact schema on AGY, Claude Code, Codex, and ZCode.
-- Add `runs show` for terminal evidence and marker liveness, and run-addressed `excerpt` for digest-verified failure excerpts. Both reads support attempt binding and leave raw logs unopened. `excerpt --summary` retains its flat output.
-- Advertise `excerpt` and `runs show` in `read_schemas` alongside the 14 observation error codes in both CLI JSON version forms.
-- Version terminal status artifacts and publish SHA-256 digests for retained excerpts while preserving watcher hash inputs.
-- Publish derived run and `summarize` artifacts atomically in strict order (`excerpts/*.log` -> `summary.md` -> `summary.json` -> `status.json`) through same-directory hidden temporary files and atomic renames inside `os.Root`, and emit a per-execution `attempt_id` in `summary.json` and `status.json` outside the ten `status_hash` inputs while keeping legacy artifacts readable without backfill.
-- Write a separate, non-authoritative, bounded redacted `<command-id>.running.json` marker before opening `raw.log` for CLI and MCP runs (unlinked conditionally via `os.SameFile` only after `status.json` publication succeeds, and retained unlocked as `abandoned` on post-publish error paths to preserve `GAORI-REQ-RQMEM-007`), and enforce Unix fixed-path `--run-id` single-writer serialization (`exit 3` on live contention for `run` and `summarize`, with `summarize` cleaning up stale unlocked markers only after `status.json` publication succeeds).
-
-### Changed
-
-- Pin development and release-helper runtimes through one version manifest and explicit local setup and upgrade commands;
-  fail when required runtimes are missing or mismatched instead of using system versions.
+- Pin development and release-helper runtimes through one version manifest (`toolchains.env`) and explicit local setup and upgrade commands; fail when required runtimes are missing or mismatched instead of using system versions, and align routine `make test` (`test-e2e-system` lazy shared binary build, `-parallel=4`) and epic/release `make test-deploy` (`test-deploy-e2e`) stages with failure-only `.gaori/runs/` test diagnostic preservation.
 
 ## v0.1.20 - 2026-11-09
 

@@ -130,7 +130,7 @@ Preserve these invariants:
 
 Do not claim review acceptance, waiver, final acceptance, install, release, push, or runtime activation from Gaori evidence alone.
 
-Local runtime, evidence, and tool state must stay out of source commits. The portable tracked exceptions are `.gaori/tester.yaml`, reviewed `.gaori/tester/rules/*.yaml`, `.mulgae/config.yaml`, `.podway/config.yaml`, `.podway/.gitignore`, `.dolgorae/config.yaml`, `.dolgorae/.gitignore`, and the five reviewed Aquarium Procedure v2 files under `.podway/procedures/`:
+Local runtime, evidence, and tool state must stay out of source commits. The portable tracked exceptions are `.gaori/tester.yaml`, reviewed `.gaori/tester/rules/*.yaml`, `.mulgae/config.yaml`, `.podway/config.yaml`, `.podway/.gitignore`, `.dolgorae/config.yaml`, `.dolgorae/.gitignore`, and the ten reviewed Aquarium Procedure v3 and Execution Group v1 files under `.podway/procedures/`:
 
 ```text
 .gaori/* except tester.yaml and reviewed tester/rules/*.yaml
