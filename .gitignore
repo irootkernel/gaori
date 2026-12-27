@@ -15,7 +15,7 @@ bin/
 /.codex/
 .codegraph/
 .omx/
-.omc/
+**/.omc/
 .external-review-sidecar/
 
 .DS_Store
@@ -24,3 +24,5 @@ bin/
 
 /.toolchains/
 _artifacts/
+/config.yaml
+/release/
