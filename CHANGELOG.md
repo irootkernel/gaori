@@ -4,7 +4,7 @@ This file records concise shipped outcomes and the planned next stable release. 
 
 ## v0.2.1 - Unreleased
 
-Consolidates the untagged post-`v0.1.20` source deliveries (`LIVEM`, `OBSRV` Stages 1 and 2, `CTXRF`, and `TPYRM`, plus planned Sync Window 1 `WFFIX` P0 workflow remedies) into one Sync Window 1 release trajectory without intermediate `v0.1.21` or `v0.2.0` tags.
+Consolidates the untagged post-`v0.1.20` source deliveries (`LIVEM`, `OBSRV` Stages 1 and 2, `CTXRF`, `TPYRM`, and Sync Window 1 `WFFIX` P0 workflow remedies) into one Sync Window 1 release trajectory without intermediate `v0.1.21` or `v0.2.0` tags.
 
 ### Added
 
