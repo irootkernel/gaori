@@ -475,12 +475,39 @@ func TestRunsInsightsRejectInvalidInputAndUnsafeEvidence(t *testing.T) {
 		requireObservationErrorJSON(t, []byte(stdout), "invalid_arguments")
 	}
 
+	writeRunsInsightRun(t, repo, "20260802T000000", runsInsightFixture{durationMS: 1000})
 	writeRunsInsightRun(t, repo, "20260801T000000", runsInsightFixture{durationMS: 1000})
 	summaryPath := filepath.Join(repo, ".gaori", "runs", "standalone", "20260801T000000", "unit.summary.json")
 	if err := os.WriteFile(summaryPath, []byte("{}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	exitCode, stdout, stderr := runMain(t, "--repo", repo, "runs", "stats", "unit")
+	exitCode, stdout, stderr := runMain(t, "--repo", repo, "--json", "runs", "stats", "unit")
+	if exitCode != 0 || stderr != "" {
+		t.Fatalf("corrupt regular JSON stats exit=%d stdout=%q stderr=%q", exitCode, stdout, stderr)
+	}
+	var stats insights.CommandStats
+	if err := json.Unmarshal(requireObservationJSON(t, []byte(stdout), "gaori.runs-stats/v1")["data"], &stats); err != nil {
+		t.Fatal(err)
+	}
+	if stats.ObservedTerminalCount != 1 || stats.SkippedRuns != 1 {
+		t.Fatalf("unexpected resilient stats=%+v", stats)
+	}
+	exitCode, stdout, stderr = runMain(t, "--repo", repo, "--json", "runs", "estimate", "unit", "--elapsed-ms", "1")
+	if exitCode != 0 || stderr != "" {
+		t.Fatalf("corrupt regular JSON estimate exit=%d stdout=%q stderr=%q", exitCode, stdout, stderr)
+	}
+
+	outside := filepath.Join(t.TempDir(), "outside.json")
+	if err := os.WriteFile(outside, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(summaryPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, summaryPath); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	exitCode, stdout, stderr = runMain(t, "--repo", repo, "runs", "stats", "unit")
 	if exitCode != int(model.ExitCodeArtifactError) || stdout != "" || stderr == "" {
 		t.Fatalf("unsafe evidence exit=%d stdout=%q stderr=%q", exitCode, stdout, stderr)
 	}

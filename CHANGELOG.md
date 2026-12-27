@@ -26,6 +26,7 @@ Consolidates the untagged post-`v0.1.20` source deliveries (`LIVEM`, `OBSRV` Sta
 ### Fixed
 
 - Namespace scoped `--run-id` failure excerpts as `excerpts/<command-id>-<failure-id>.log` using the unredacted literal validated `metadata.CommandID` (keeping `excerpts/<failure-id>.log` for standalone and `--output-dir` runs), tighten CLI `isSafeExcerptReference` to flat single-segment filenames under `excerpts/`, bind `writeExcerpts` directly to `failure.Excerpt`, and preserve zero-shim readback of legacy `excerpts/<failure-id>.log` summaries across run-addressed and local `--summary` reads (`ADR-0027`, `WFFIX-002`).
+- Scan `.gaori/runs/standalone/` directly newest-first in `insights.LoadCommandStats` (leaving `artifacts.ListStandalone` and MCP `list_runs` unchanged), ignore foreign commands' run directories without incrementing `skipped_runs`, skip non-execution `summarize` artifacts and individual corrupt/missing/oversized/inconsistent regular-file JSON runs via `skipped_runs` with zero `stderr` on exit-`0` reads, tolerate wall-clock vs. monotonic duration skew (`duration_ms >= 0 && !ended_at.Before(started_at)`), and keep failing closed with exit `3` (`artifact_integrity_error`) on symlink, non-regular-file, and path-containment violations (`ADR-0027`, `WFFIX-003`).
 
 ## v0.1.20 - 2026-11-09
 

@@ -4,11 +4,19 @@ package insights
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
+	"strings"
+	"syscall"
 	"time"
 
 	"github.com/irootkernel/gaori/internal/artifacts"
@@ -140,6 +148,14 @@ type sample struct {
 	failures    []model.Failure
 }
 
+var errCorruptSample = errors.New("corrupt standalone sample")
+
+type standaloneCandidate struct {
+	name    string
+	runTime time.Time
+	seq     uint64
+}
+
 func LoadCommandStats(repoRoot, commandID string, selector Selector, limit int) (CommandStats, error) {
 	if err := safety.ValidateArtifactIdentifier("command id", commandID); err != nil {
 		return CommandStats{}, configError("validate insights command", err)
@@ -150,28 +166,146 @@ func LoadCommandStats(repoRoot, commandID string, selector Selector, limit int) 
 	if limit < MinimumLimit || limit > MaximumLimit {
 		return CommandStats{}, configError("validate insights limit", fmt.Errorf("limit must be between %d and %d", MinimumLimit, MaximumLimit))
 	}
-	listing, err := artifacts.ListStandalone(repoRoot)
-	if err != nil {
-		return CommandStats{}, err
+	runsDir := filepath.Join(repoRoot, ".gaori", "runs", "standalone")
+	standaloneRoot, err := safety.OpenRootWithin(repoRoot, runsDir)
+	if os.IsNotExist(err) {
+		return calculateStats(commandID, selector, limit, 0, nil), nil
 	}
-	selected := make([]sample, 0, limit)
-	for _, run := range listing.Runs {
-		if filepath.Base(run.StatusJSON) != commandID+".status.json" {
+	if err != nil {
+		return CommandStats{}, insightError("inspect standalone runs", err)
+	}
+	defer func() { _ = standaloneRoot.Close() }()
+
+	entries, err := fs.ReadDir(standaloneRoot.FS(), ".")
+	if err != nil {
+		return CommandStats{}, insightError("inspect standalone runs", err)
+	}
+
+	skippedRuns := 0
+	candidates := make([]standaloneCandidate, 0, len(entries))
+	for _, entry := range entries {
+		info, err := standaloneRoot.Lstat(entry.Name())
+		if err != nil {
+			return CommandStats{}, insightError("inspect standalone run", err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return CommandStats{}, insightError("inspect standalone run", fmt.Errorf("run path %q is a symbolic link", entry.Name()))
+		}
+		if !info.IsDir() {
+			return CommandStats{}, insightError("inspect standalone run", fmt.Errorf("run path %q is not a directory", entry.Name()))
+		}
+		runTime, seq, recognized := parseStandaloneRunTime(entry.Name())
+		if !recognized {
+			skippedRuns++
 			continue
 		}
-		validated, err := readSample(repoRoot, run)
+		candidates = append(candidates, standaloneCandidate{name: entry.Name(), runTime: runTime, seq: seq})
+	}
+
+	sort.Slice(candidates, func(i, j int) bool {
+		if !candidates[i].runTime.Equal(candidates[j].runTime) {
+			return candidates[i].runTime.After(candidates[j].runTime)
+		}
+		if candidates[i].seq != candidates[j].seq {
+			return candidates[i].seq > candidates[j].seq
+		}
+		return candidates[i].name > candidates[j].name
+	})
+
+	selected := make([]sample, 0, limit)
+	for _, candidate := range candidates {
+		validated, skip, err := inspectStandaloneCandidate(standaloneRoot, candidate.name, commandID)
 		if err != nil {
 			return CommandStats{}, err
 		}
-		if !selectorMatches(validated.summary, selector) {
+		if skip {
+			skippedRuns++
 			continue
 		}
-		selected = append(selected, validated.sample)
-		if len(selected) == limit {
-			break
+		if validated == nil {
+			// Completed directory belonging exclusively to another command.
+			continue
+		}
+		if len(selected) < limit && selectorMatches(validated.summary, selector) {
+			selected = append(selected, validated.sample)
 		}
 	}
-	return calculateStats(commandID, selector, limit, listing.SkippedRuns, selected), nil
+	return calculateStats(commandID, selector, limit, skippedRuns, selected), nil
+}
+
+func inspectStandaloneCandidate(standaloneRoot *os.Root, runName, commandID string) (*validatedSample, bool, error) {
+	runRoot, err := standaloneRoot.OpenRoot(runName)
+	if err != nil {
+		return nil, false, insightError("inspect standalone run contents", err)
+	}
+	defer func() { _ = runRoot.Close() }()
+
+	entries, err := fs.ReadDir(runRoot.FS(), ".")
+	if err != nil {
+		return nil, false, insightError("inspect standalone run contents", err)
+	}
+	targetStatus := commandID + ".status.json"
+	hasTargetStatus := false
+	hasOtherStatus := false
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == targetStatus {
+			hasTargetStatus = true
+			break
+		}
+		if isStatusArtifact(name) {
+			hasOtherStatus = true
+		}
+	}
+	if !hasTargetStatus {
+		if hasOtherStatus {
+			return nil, false, nil
+		}
+		return nil, true, nil
+	}
+
+	validated, err := readSample(runRoot, runName, commandID)
+	if errors.Is(err, errCorruptSample) {
+		return nil, true, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return &validated, false, nil
+}
+
+func isStatusArtifact(name string) bool {
+	const suffix = ".status.json"
+	if !strings.HasSuffix(name, suffix) {
+		return false
+	}
+	commandID := strings.TrimSuffix(name, suffix)
+	return safety.ValidateArtifactIdentifier("command id", commandID) == nil
+}
+
+func parseStandaloneRunTime(name string) (time.Time, uint64, bool) {
+	const layout = "20060102T150405"
+	if len(name) < len(layout) {
+		return time.Time{}, 0, false
+	}
+	stamp := name[:len(layout)]
+	var sequence uint64
+	if suffix := name[len(layout):]; suffix != "" {
+		if !strings.HasPrefix(suffix, "-") || len(suffix) < 4 {
+			return time.Time{}, 0, false
+		}
+		sequenceText := suffix[1:]
+		parsed, err := strconv.ParseUint(sequenceText, 10, 64)
+		if err != nil || parsed == 0 || fmt.Sprintf("%03d", parsed) != sequenceText {
+			return time.Time{}, 0, false
+		}
+		sequence = parsed
+	}
+	runTime, err := time.Parse(layout, stamp)
+	if err != nil {
+		return time.Time{}, 0, false
+	}
+	return runTime.UTC(), sequence, true
 }
 
 func validateSelector(selector Selector) error {
@@ -192,36 +326,54 @@ type validatedSample struct {
 	sample  sample
 }
 
-func readSample(repoRoot string, run artifacts.RunListing) (validatedSample, error) {
-	statusPath := filepath.Join(repoRoot, filepath.FromSlash(run.StatusJSON))
-	statusData, err := readRegular(repoRoot, statusPath, safety.MaxStatusBytes)
+func readSample(runRoot *os.Root, runName, commandID string) (validatedSample, error) {
+	statusFile := commandID + ".status.json"
+	summaryFile := commandID + ".summary.json"
+	expectedStatusRel := path.Join(".gaori/runs/standalone", runName, statusFile)
+	expectedSummaryRel := path.Join(".gaori/runs/standalone", runName, summaryFile)
+
+	// Check adjacent summary file safety before any status-based early skip so
+	// symlinked or non-regular summaries always fail closed with exit 3.
+	if err := checkRegularSampleFile(runRoot, summaryFile, expectedSummaryRel); err != nil {
+		return validatedSample{}, err
+	}
+
+	statusData, err := readRegularSampleFile(runRoot, statusFile, expectedStatusRel, safety.MaxStatusBytes)
 	if err != nil {
-		return validatedSample{}, insightError("read standalone run status", err)
+		return validatedSample{}, err
 	}
 	var status model.Status
 	if err := json.Unmarshal(statusData, &status); err != nil {
-		return validatedSample{}, insightError("decode standalone run status", err)
+		return validatedSample{}, errCorruptSample
 	}
 	if !artifacts.IsKnownRunStatus(status.Status) || status.StatusHash == "" || status.StatusHash != artifacts.ComputeStatusHash(status) {
-		return validatedSample{}, insightError("validate standalone run status", fmt.Errorf("status hash or terminal status is invalid"))
+		return validatedSample{}, errCorruptSample
 	}
-	if status.SummaryPath != run.SummaryJSON {
-		return validatedSample{}, insightError("validate standalone run status", fmt.Errorf("summary locator does not match listing"))
+	if status.SummaryPath != expectedSummaryRel {
+		return validatedSample{}, errCorruptSample
 	}
-	summaryPath := filepath.Join(repoRoot, filepath.FromSlash(status.SummaryPath))
-	summaryData, err := readRegular(repoRoot, summaryPath, safety.MaxSummaryBytes)
+	if safety.ValidateExplicitContextRefs(status.ContextRefs) != nil {
+		return validatedSample{}, errCorruptSample
+	}
+	if status.Schema == model.StatusSchemaV1 && status.DurationMS == nil {
+		return validatedSample{}, errCorruptSample
+	}
+	summaryData, err := readRegularSampleFile(runRoot, summaryFile, expectedSummaryRel, safety.MaxSummaryBytes)
 	if err != nil {
-		return validatedSample{}, insightError("read standalone run summary", err)
+		return validatedSample{}, err
 	}
 	if status.SummarySHA256 == "" || status.SummarySHA256 != artifacts.SHA256(summaryData) {
-		return validatedSample{}, insightError("validate standalone run summary", fmt.Errorf("summary checksum does not match status artifact"))
+		return validatedSample{}, errCorruptSample
 	}
 	var summary model.Summary
 	if err := json.Unmarshal(summaryData, &summary); err != nil {
-		return validatedSample{}, insightError("decode standalone run summary", err)
+		return validatedSample{}, errCorruptSample
+	}
+	if len(summary.CommandArgv) == 0 && summary.StartedAt.IsZero() && summary.EndedAt.IsZero() && summary.DurationMS == 0 {
+		return validatedSample{}, errCorruptSample
 	}
 	if err := validateSummary(status, summary); err != nil {
-		return validatedSample{}, insightError("validate standalone run summary", err)
+		return validatedSample{}, errCorruptSample
 	}
 	return validatedSample{summary: summary, sample: sample{
 		status: status.Status, durationMS: summary.DurationMS, endedAt: summary.EndedAt,
@@ -230,15 +382,64 @@ func readSample(repoRoot string, run artifacts.RunListing) (validatedSample, err
 	}}, nil
 }
 
-func readRegular(repoRoot, path string, limit int) ([]byte, error) {
-	info, err := safety.StatWithin(repoRoot, path)
+func checkRegularSampleFile(runRoot *os.Root, name, relPath string) error {
+	linfo, err := runRoot.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
-		return nil, err
+		return insightError("stat standalone artifact", err)
 	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("artifact %q is not a regular file", artifacts.Rel(repoRoot, path))
+	if linfo.Mode()&os.ModeSymlink != 0 {
+		return insightError("stat standalone artifact", fmt.Errorf("artifact %q is a symbolic link", relPath))
 	}
-	return safety.ReadFileWithinBytes(repoRoot, path, limit)
+	if !linfo.Mode().IsRegular() {
+		return insightError("stat standalone artifact", fmt.Errorf("artifact %q is not a regular file", relPath))
+	}
+	return nil
+}
+
+func readRegularSampleFile(runRoot *os.Root, name, relPath string, maxBytes int) (data []byte, err error) {
+	linfo, err := runRoot.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, errCorruptSample
+	}
+	if err != nil {
+		return nil, insightError("stat standalone artifact", err)
+	}
+	if linfo.Mode()&os.ModeSymlink != 0 {
+		return nil, insightError("stat standalone artifact", fmt.Errorf("artifact %q is a symbolic link", relPath))
+	}
+	if !linfo.Mode().IsRegular() {
+		return nil, insightError("stat standalone artifact", fmt.Errorf("artifact %q is not a regular file", relPath))
+	}
+	file, err := runRoot.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, errCorruptSample
+		}
+		return nil, insightError("open standalone artifact", err)
+	}
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil && err == nil {
+			data, err = nil, insightError("close standalone artifact", closeErr)
+		}
+	}()
+	finfo, err := file.Stat()
+	if err != nil {
+		return nil, insightError("stat standalone artifact", err)
+	}
+	if !finfo.Mode().IsRegular() || !os.SameFile(linfo, finfo) {
+		return nil, insightError("stat standalone artifact", fmt.Errorf("artifact %q is not a regular file", relPath))
+	}
+	data, err = io.ReadAll(io.LimitReader(file, int64(maxBytes)+1))
+	if err != nil {
+		return nil, errCorruptSample
+	}
+	if len(data) > maxBytes {
+		return nil, errCorruptSample
+	}
+	return data, nil
 }
 
 func validateSummary(status model.Status, summary model.Summary) error {
@@ -249,8 +450,8 @@ func validateSummary(status model.Status, summary model.Summary) error {
 	if len(summary.CommandArgv) == 0 || summary.StartedAt.IsZero() || summary.EndedAt.IsZero() || summary.EndedAt.Before(summary.StartedAt) {
 		return fmt.Errorf("summary does not describe an executed command")
 	}
-	if summary.DurationMS < 0 || summary.EndedAt.Sub(summary.StartedAt).Milliseconds() != summary.DurationMS {
-		return fmt.Errorf("summary duration does not match execution timestamps")
+	if summary.DurationMS < 0 {
+		return fmt.Errorf("summary duration is negative")
 	}
 	if status.Status != summary.Status || status.CommandID != summary.CommandID || !slices.Equal(status.Tags, summary.Tags) ||
 		status.ExitCode != summary.ExitCode || status.ExtractorStatus != summary.ExtractorStatus || status.RawLogPath != summary.RawLog ||

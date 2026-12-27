@@ -156,7 +156,7 @@ func TestLoadCommandStatsSeparatesOutcomesAndBoundsRecurringFailures(t *testing.
 	}
 }
 
-func TestLoadCommandStatsFailsClosedOnInconsistentEvidenceWithoutRawLog(t *testing.T) {
+func TestLoadCommandStatsSkipsInconsistentEvidenceWithoutRawLog(t *testing.T) {
 	t.Parallel()
 	clean, dirty, differentDuration := false, true, int64(2000)
 	for _, test := range []struct {
@@ -231,6 +231,7 @@ func TestLoadCommandStatsFailsClosedOnInconsistentEvidenceWithoutRawLog(t *testi
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			repo := t.TempDir()
+			writeInsightRun(t, repo, "20260802T000000", insightFixture{durationMS: 1000})
 			statusPath, summaryPath := writeInsightRun(t, repo, "20260801T000000", insightFixture{status: model.RunStatusFailed, durationMS: 1000, failures: []model.Failure{{ID: "F001", Signature: "failure"}}})
 			status := readJSON[model.Status](t, statusPath)
 			summary := readJSON[model.Summary](t, summaryPath)
@@ -247,11 +248,62 @@ func TestLoadCommandStatsFailsClosedOnInconsistentEvidenceWithoutRawLog(t *testi
 			writeJSON(t, statusPath, status)
 
 			selector, _ := NewSelector("", false)
-			if _, err := LoadCommandStats(repo, "unit", selector, 20); err == nil || model.ExitCodeFor(err) != int(model.ExitCodeArtifactError) {
-				t.Fatalf("error=%v, want artifact error", err)
+			stats, err := LoadCommandStats(repo, "unit", selector, 20)
+			if err != nil {
+				t.Fatalf("expected inconsistent regular evidence to be skipped, got error=%v", err)
+			}
+			if stats.SkippedRuns != 1 || stats.ObservedTerminalCount != 1 || stats.Outcomes["passed"].Count != 1 {
+				t.Fatalf("unexpected stats after skipping %s: %+v", test.name, stats)
 			}
 		})
 	}
+
+	t.Run("missing truncated malformed summary path and oversized regular files", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name    string
+			corrupt func(t *testing.T, statusPath, summaryPath string)
+		}{
+			{name: "missing summary", corrupt: func(t *testing.T, _, summaryPath string) {
+				if err := os.Remove(summaryPath); err != nil {
+					t.Fatal(err)
+				}
+			}},
+			{name: "truncated status", corrupt: func(t *testing.T, statusPath, _ string) {
+				if err := os.WriteFile(statusPath, []byte(`{"status":"passed"`), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}},
+			{name: "truncated summary", corrupt: func(t *testing.T, _, summaryPath string) {
+				if err := os.WriteFile(summaryPath, []byte(`{"status":"passed"`), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}},
+			{name: "mismatched summary path", corrupt: func(t *testing.T, statusPath, _ string) {
+				status := readJSON[model.Status](t, statusPath)
+				status.SummaryPath = ".gaori/runs/standalone/other/unit.summary.json"
+				status.StatusHash = artifacts.ComputeStatusHash(status)
+				writeJSON(t, statusPath, status)
+			}},
+			{name: "oversized regular summary", corrupt: func(t *testing.T, _, summaryPath string) {
+				if err := os.WriteFile(summaryPath, make([]byte, 70*1024), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				repo := t.TempDir()
+				writeInsightRun(t, repo, "20260802T000000", insightFixture{durationMS: 1000})
+				statusPath, summaryPath := writeInsightRun(t, repo, "20260801T000000", insightFixture{durationMS: 1000})
+				tc.corrupt(t, statusPath, summaryPath)
+				selector, _ := NewSelector("", false)
+				stats, err := LoadCommandStats(repo, "unit", selector, 20)
+				if err != nil || stats.SkippedRuns != 1 || stats.ObservedTerminalCount != 1 {
+					t.Fatalf("%s: stats=%+v err=%v", tc.name, stats, err)
+				}
+			})
+		}
+	})
 
 	repo := t.TempDir()
 	writeInsightRun(t, repo, "20260801T000000", insightFixture{durationMS: 1000})
@@ -309,22 +361,391 @@ func TestValidateSummaryObservationMetadata(t *testing.T) {
 
 func TestLoadCommandStatsRejectsSymlinkedSummary(t *testing.T) {
 	t.Parallel()
-	repo := t.TempDir()
-	_, summaryPath := writeInsightRun(t, repo, "20260801T000000", insightFixture{durationMS: 1000})
-	outside := filepath.Join(t.TempDir(), "outside.json")
-	if err := os.WriteFile(outside, []byte("{}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(summaryPath); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(outside, summaryPath); err != nil {
-		t.Skipf("symlink unsupported: %v", err)
-	}
 	selector, _ := NewSelector("", false)
-	if _, err := LoadCommandStats(repo, "unit", selector, 20); err == nil || model.ExitCodeFor(err) != int(model.ExitCodeArtifactError) {
-		t.Fatalf("error=%v, want artifact error", err)
-	}
+
+	t.Run("external symlinked summary", func(t *testing.T) {
+		repo := t.TempDir()
+		_, summaryPath := writeInsightRun(t, repo, "20260801T000000", insightFixture{durationMS: 1000})
+		outside := filepath.Join(t.TempDir(), "outside.json")
+		if err := os.WriteFile(outside, []byte("{}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(summaryPath); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, summaryPath); err != nil {
+			t.Skipf("symlink unsupported: %v", err)
+		}
+		if _, err := LoadCommandStats(repo, "unit", selector, 20); err == nil || model.ExitCodeFor(err) != int(model.ExitCodeArtifactError) {
+			t.Fatalf("error=%v, want artifact error", err)
+		}
+	})
+
+	t.Run("internal symlinked summary", func(t *testing.T) {
+		repo := t.TempDir()
+		_, summaryPath := writeInsightRun(t, repo, "20260801T000000", insightFixture{durationMS: 1000})
+		inside := filepath.Join(repo, "inside.json")
+		if err := os.WriteFile(inside, []byte("{}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(summaryPath); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(inside, summaryPath); err != nil {
+			t.Skipf("symlink unsupported: %v", err)
+		}
+		if _, err := LoadCommandStats(repo, "unit", selector, 20); err == nil || model.ExitCodeFor(err) != int(model.ExitCodeArtifactError) {
+			t.Fatalf("error=%v, want artifact error", err)
+		}
+	})
+
+	t.Run("symlinked status", func(t *testing.T) {
+		repo := t.TempDir()
+		statusPath, _ := writeInsightRun(t, repo, "20260801T000000", insightFixture{durationMS: 1000})
+		outside := filepath.Join(t.TempDir(), "outside.status.json")
+		if err := os.WriteFile(outside, []byte("{}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(statusPath); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, statusPath); err != nil {
+			t.Skipf("symlink unsupported: %v", err)
+		}
+		if _, err := LoadCommandStats(repo, "unit", selector, 20); err == nil || model.ExitCodeFor(err) != int(model.ExitCodeArtifactError) {
+			t.Fatalf("error=%v, want artifact error", err)
+		}
+	})
+
+	t.Run("non-regular summary and status", func(t *testing.T) {
+		for _, target := range []string{"status", "summary"} {
+			t.Run(target, func(t *testing.T) {
+				repo := t.TempDir()
+				statusPath, summaryPath := writeInsightRun(t, repo, "20260801T000000", insightFixture{durationMS: 1000})
+				victim := summaryPath
+				if target == "status" {
+					victim = statusPath
+				}
+				if err := os.Remove(victim); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(victim, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := LoadCommandStats(repo, "unit", selector, 20); err == nil || model.ExitCodeFor(err) != int(model.ExitCodeArtifactError) {
+					t.Fatalf("error=%v, want artifact error", err)
+				}
+			})
+		}
+	})
+
+	t.Run("top-level symlinked run dir and non-dir", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			entry   string
+			symlink bool
+		}{
+			{name: "utc symlink", entry: "20260801T000000", symlink: true},
+			{name: "unrecognized symlink", entry: "manual-link", symlink: true},
+			{name: "top-level regular file", entry: "notes.txt", symlink: false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				repo := t.TempDir()
+				runsDir := filepath.Join(repo, ".gaori", "runs", "standalone")
+				if err := os.MkdirAll(runsDir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if tc.symlink {
+					if err := os.Symlink(t.TempDir(), filepath.Join(runsDir, tc.entry)); err != nil {
+						t.Skipf("symlink unsupported: %v", err)
+					}
+				} else {
+					if err := os.WriteFile(filepath.Join(runsDir, tc.entry), []byte("file\n"), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if _, err := LoadCommandStats(repo, "unit", selector, 20); err == nil || model.ExitCodeFor(err) != int(model.ExitCodeArtifactError) {
+					t.Fatalf("%s: error=%v, want artifact error", tc.name, err)
+				}
+			})
+		}
+	})
+
+	t.Run("gaori dir escaping repo root", func(t *testing.T) {
+		repo := t.TempDir()
+		outside := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(outside, "runs", "standalone"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(repo, ".gaori")); err != nil {
+			t.Skipf("symlink unsupported: %v", err)
+		}
+		if _, err := LoadCommandStats(repo, "unit", selector, 20); err == nil || model.ExitCodeFor(err) != int(model.ExitCodeArtifactError) {
+			t.Fatalf("error=%v, want artifact error", err)
+		}
+	})
+
+	t.Run("symlinked summary rejected even with malformed or summarize status", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			status []byte
+		}{
+			{name: "malformed status", status: []byte(`{"status":"passed"`)},
+			{name: "versioned summarize status", status: func() []byte {
+				s := model.Status{
+					Schema: model.StatusSchemaV1, AttemptID: "11111111-1111-4111-8111-111111111111",
+					Status: model.RunStatusPassed, CommandID: "unit", Tags: []string{"unit"},
+					ExtractorStatus: model.ExtractorStatusNoMatch,
+					SummaryPath:     ".gaori/runs/standalone/20260801T000000/unit.summary.json",
+					SummarySHA256:   "sha256:placeholder", RawLogPath: ".gaori/runs/standalone/20260801T000000/unit.raw.log", RawLogSHA256: "sha256:raw",
+					FailureSignatures: []string{}, WarningSignatures: []string{},
+				}
+				s.StatusHash = artifacts.ComputeStatusHash(s)
+				b, _ := json.Marshal(s)
+				return b
+			}()},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				repo := t.TempDir()
+				statusPath, summaryPath := writeInsightRun(t, repo, "20260801T000000", insightFixture{durationMS: 1000})
+				if err := os.WriteFile(statusPath, tc.status, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				outside := filepath.Join(t.TempDir(), "outside.json")
+				if err := os.WriteFile(outside, []byte("{}\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Remove(summaryPath); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(outside, summaryPath); err != nil {
+					t.Skipf("symlink unsupported: %v", err)
+				}
+				if _, err := LoadCommandStats(repo, "unit", selector, 20); err == nil || model.ExitCodeFor(err) != int(model.ExitCodeArtifactError) {
+					t.Fatalf("%s: error=%v, want artifact error", tc.name, err)
+				}
+			})
+		}
+	})
+
+	t.Run("limit 1 still scans older dirs for skipped runs and symlink safety", func(t *testing.T) {
+		// Older incomplete dir must still be counted in SkippedRuns.
+		repo := t.TempDir()
+		writeInsightRun(t, repo, "20260802T000000", insightFixture{durationMS: 1000})
+		incompleteDir := filepath.Join(repo, ".gaori", "runs", "standalone", "20260801T000000")
+		if err := os.MkdirAll(incompleteDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(incompleteDir, "unit.raw.log"), []byte("partial\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		stats, err := LoadCommandStats(repo, "unit", selector, 1)
+		if err != nil || stats.ObservedTerminalCount != 1 || stats.SkippedRuns != 1 {
+			t.Fatalf("limit=1 incomplete: stats=%+v err=%v", stats, err)
+		}
+
+		// Older target symlinked status or summary must still fail closed with exit 3.
+		for _, victimKind := range []string{"status", "summary"} {
+			t.Run("older symlinked "+victimKind, func(t *testing.T) {
+				symRepo := t.TempDir()
+				writeInsightRun(t, symRepo, "20260802T000000", insightFixture{durationMS: 1000})
+				oldStatus, oldSummary := writeInsightRun(t, symRepo, "20260801T000000", insightFixture{durationMS: 1000})
+				victim := oldSummary
+				if victimKind == "status" {
+					victim = oldStatus
+				}
+				outside := filepath.Join(t.TempDir(), "outside.json")
+				if err := os.WriteFile(outside, []byte("{}\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Remove(victim); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(outside, victim); err != nil {
+					t.Skipf("symlink unsupported: %v", err)
+				}
+				if _, err := LoadCommandStats(symRepo, "unit", selector, 1); err == nil || model.ExitCodeFor(err) != int(model.ExitCodeArtifactError) {
+					t.Fatalf("limit=1 older %s symlink: error=%v, want artifact error", victimKind, err)
+				}
+			})
+		}
+	})
+}
+
+func TestLoadCommandStatsHandlesForeignIncompleteSummarizeAndClockSkew(t *testing.T) {
+	t.Parallel()
+	selector, _ := NewSelector("", false)
+
+	t.Run("foreign runs ignored without incrementing skipped runs", func(t *testing.T) {
+		repo := t.TempDir()
+		writeInsightRun(t, repo, "20260801T000000", insightFixture{durationMS: 1200})
+		foreignDir := filepath.Join(repo, ".gaori", "runs", "standalone", "20260802T000000")
+		if err := os.MkdirAll(foreignDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(foreignDir, "lint.status.json"), []byte("{broken\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		stats, err := LoadCommandStats(repo, "unit", selector, 20)
+		if err != nil {
+			t.Fatalf("foreign run aborted stats: %v", err)
+		}
+		if stats.ObservedTerminalCount != 1 || stats.SkippedRuns != 0 {
+			t.Fatalf("foreign run stats=%+v, want observed=1 skipped=0", stats)
+		}
+	})
+
+	t.Run("incomplete and unrecognized dirs increment skipped runs", func(t *testing.T) {
+		repo := t.TempDir()
+		writeInsightRun(t, repo, "20260801T000000", insightFixture{durationMS: 1200})
+		incompleteDir := filepath.Join(repo, ".gaori", "runs", "standalone", "20260802T000000")
+		if err := os.MkdirAll(incompleteDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(incompleteDir, "unit.raw.log"), []byte("partial\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(incompleteDir, ".unit.status.json.tmp-abc"), []byte("{}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(repo, ".gaori", "runs", "standalone", "manual-backup"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		stats, err := LoadCommandStats(repo, "unit", selector, 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stats.ObservedTerminalCount != 1 || stats.SkippedRuns != 2 {
+			t.Fatalf("stats=%+v, want observed=1 skipped=2", stats)
+		}
+	})
+
+	t.Run("versioned and legacy summarize runs skipped", func(t *testing.T) {
+		repo := t.TempDir()
+		writeInsightRun(t, repo, "20260801T000000", insightFixture{durationMS: 1200})
+		// Versioned summarize run (gaori-status.v1, duration_ms: null).
+		vDir := filepath.Join(repo, ".gaori", "runs", "standalone", "20260802T000000")
+		if err := os.MkdirAll(vDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		vSummary := model.Summary{
+			Status: model.RunStatusPassed, CommandID: "unit", Tags: []string{"unit"}, Parser: "generic",
+			RawLog: ".gaori/runs/standalone/20260802T000000/unit.raw.log", RawLogSHA256: "sha256:raw",
+			ExtractorStatus: model.ExtractorStatusNoMatch, Failures: []model.Failure{}, Warnings: []model.Warning{},
+		}
+		writeJSON(t, filepath.Join(vDir, "unit.summary.json"), vSummary)
+		vSummaryData, err := os.ReadFile(filepath.Join(vDir, "unit.summary.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		vStatus := model.Status{
+			Schema: model.StatusSchemaV1, AttemptID: "11111111-1111-4111-8111-111111111111",
+			Status: model.RunStatusPassed, CommandID: "unit", Tags: []string{"unit"},
+			ExtractorStatus: model.ExtractorStatusNoMatch,
+			SummaryPath:     ".gaori/runs/standalone/20260802T000000/unit.summary.json",
+			SummarySHA256:   artifacts.SHA256(vSummaryData), RawLogPath: vSummary.RawLog, RawLogSHA256: vSummary.RawLogSHA256,
+			FailureSignatures: []string{}, WarningSignatures: []string{},
+		}
+		vStatus.StatusHash = artifacts.ComputeStatusHash(vStatus)
+		writeJSON(t, filepath.Join(vDir, "unit.status.json"), vStatus)
+
+		// Legacy unversioned summarize run (empty argv, zero timestamps, duration_ms: 0).
+		lDir := filepath.Join(repo, ".gaori", "runs", "standalone", "20260803T000000")
+		if err := os.MkdirAll(lDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		lSummary := model.Summary{
+			Status: model.RunStatusPassed, CommandID: "unit", Tags: []string{"unit"}, Parser: "generic",
+			RawLog: ".gaori/runs/standalone/20260803T000000/unit.raw.log", RawLogSHA256: "sha256:raw",
+			ExtractorStatus: model.ExtractorStatusNoMatch, Failures: []model.Failure{}, Warnings: []model.Warning{},
+		}
+		writeJSON(t, filepath.Join(lDir, "unit.summary.json"), lSummary)
+		lSummaryData, err := os.ReadFile(filepath.Join(lDir, "unit.summary.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		lStatus := model.Status{
+			Status: model.RunStatusPassed, CommandID: "unit", Tags: []string{"unit"},
+			ExtractorStatus: model.ExtractorStatusNoMatch,
+			SummaryPath:     ".gaori/runs/standalone/20260803T000000/unit.summary.json",
+			SummarySHA256:   artifacts.SHA256(lSummaryData), RawLogPath: lSummary.RawLog, RawLogSHA256: lSummary.RawLogSHA256,
+			FailureSignatures: []string{}, WarningSignatures: []string{},
+		}
+		lStatus.StatusHash = artifacts.ComputeStatusHash(lStatus)
+		writeJSON(t, filepath.Join(lDir, "unit.status.json"), lStatus)
+
+		stats, err := LoadCommandStats(repo, "unit", selector, 20)
+		if err != nil {
+			t.Fatalf("summarize coexistence failed: %v", err)
+		}
+		if stats.ObservedTerminalCount != 1 || stats.SkippedRuns != 2 {
+			t.Fatalf("stats=%+v, want observed=1 skipped=2", stats)
+		}
+	})
+
+	t.Run("clock skew accepted while negative duration and inverted timestamps skipped", func(t *testing.T) {
+		repo := t.TempDir()
+		writeSkewed := func(name string, wallDelta time.Duration, durationMS int64) {
+			statusPath, summaryPath := writeInsightRun(t, repo, name, insightFixture{durationMS: 1000})
+			status := readJSON[model.Status](t, statusPath)
+			summary := readJSON[model.Summary](t, summaryPath)
+			summary.EndedAt = summary.StartedAt.Add(wallDelta)
+			summary.DurationMS = durationMS
+			writeJSON(t, summaryPath, summary)
+			summaryData, err := os.ReadFile(summaryPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			status.SummarySHA256 = artifacts.SHA256(summaryData)
+			status.UpdatedAt = summary.EndedAt
+			status.StatusHash = artifacts.ComputeStatusHash(status)
+			writeJSON(t, statusPath, status)
+		}
+		writeSkewed("20260801T000000", 1001*time.Millisecond, 1000) // 1 ms skew
+		writeSkewed("20260802T000000", 6000*time.Millisecond, 1000) // 5 s skew
+		writeSkewed("20260803T000000", 1000*time.Millisecond, -1)   // negative duration
+		writeSkewed("20260804T000000", -1*time.Millisecond, 1000)   // ended before started
+
+		stats, err := LoadCommandStats(repo, "unit", selector, 20)
+		if err != nil {
+			t.Fatalf("clock skew failed: %v", err)
+		}
+		if stats.ObservedTerminalCount != 2 || stats.SkippedRuns != 2 {
+			t.Fatalf("stats=%+v, want observed=2 skipped=2", stats)
+		}
+	})
+
+	t.Run("invalid and over-cap context_refs skipped cleanly", func(t *testing.T) {
+		overCap := make([]string, 17)
+		for i := range overCap {
+			overCap[i] = "aq:tool:kind:ref-" + string(rune('a'+i))
+		}
+		for _, tc := range []struct {
+			name string
+			refs []string
+		}{
+			{name: "malformed ref", refs: []string{"bad-ref"}},
+			{name: "over-cap refs", refs: overCap},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				repo := t.TempDir()
+				writeInsightRun(t, repo, "20260802T000000", insightFixture{durationMS: 1000})
+				statusPath, _ := writeInsightRun(t, repo, "20260801T000000", insightFixture{durationMS: 1000})
+				status := readJSON[model.Status](t, statusPath)
+				status.ContextRefs = tc.refs
+				status.StatusHash = artifacts.ComputeStatusHash(status)
+				writeJSON(t, statusPath, status)
+
+				stats, err := LoadCommandStats(repo, "unit", selector, 20)
+				if err != nil {
+					t.Fatalf("%s: expected skip, got error=%v", tc.name, err)
+				}
+				if stats.ObservedTerminalCount != 1 || stats.SkippedRuns != 1 {
+					t.Fatalf("%s: stats=%+v, want observed=1 skipped=1", tc.name, stats)
+				}
+			})
+		}
+	})
 }
 
 type insightFixture struct {

@@ -247,28 +247,29 @@ func TestObservationReadErrorMapping(t *testing.T) {
 		name          string
 		args          []string
 		file, content string
+		symlink       bool
 		exit          int
 		code          string
 	}{
-		{"default config", []string{"config", "check"}, "", "", 2, "config_not_found"},
-		{"explicit config", []string{"--config", "secret-name", "config", "check"}, "", "", 2, "config_path_not_found"},
-		{"default insights config", []string{"runs", "stats", "unit"}, "", "", 2, "config_not_found"},
-		{"explicit insights config", []string{"runs", "estimate", "unit", "--elapsed-ms", "1", "--config", "secret-name"}, "", "", 2, "config_path_not_found"},
-		{"invalid config", []string{"--config", malformedConfig, "config", "check"}, malformedConfig, "version: bad", 2, "config_invalid"},
-		{"invalid insights config", []string{"--config", malformedConfig, "runs", "stats", "unit"}, malformedConfig, "version: bad", 2, "config_invalid"},
-		{"invalid stored rule", []string{"config", "check"}, ".gaori/tester/rules/bad.yaml", "rule: [", 2, "config_invalid"},
-		{"missing sample", []string{"config", "check", "--sample", "secret-name"}, "", "", 2, "input_unreadable"},
-		{"missing detect input", []string{"parsers", "detect", "secret-name"}, "", "", 2, "input_unreadable"},
-		{"missing summary", []string{"excerpt", "--summary", "secret-name", "F001"}, "", "", 2, "input_unreadable"},
-		{"nonregular summary", []string{"excerpt", "--summary", ".", "F001"}, "", "", 2, "input_unreadable"},
-		{"malformed summary", []string{"excerpt", "--summary", "bad.json", "F001"}, "bad.json", "{", 2, "input_unreadable"},
-		{"null summary", []string{"excerpt", "--summary", "bad.json", "F001"}, "bad.json", "null", 2, "input_unreadable"},
-		{"oversized summary", []string{"excerpt", "--summary", "large.json", "F001"}, "large.json", strings.Repeat(" ", 65536) + "{}", 2, "input_unreadable"},
-		{"unknown summary failure", []string{"excerpt", "--summary", "summary.json", "F001"}, "summary.json", "{}", 2, "invalid_arguments"},
-		{"unsafe excerpt reference", []string{"excerpt", "--summary", "summary.json", "F001"}, "summary.json", `{"failures":[{"id":"F001","excerpt":"../secret-name"}]}`, 3, "artifact_integrity_error"},
-		{"unconfigured command", []string{"runs", "stats", "secret-name"}, "", "", 2, "invalid_arguments"},
-		{"corrupt history", []string{"runs", "stats", "unit"}, corruptStatus, "{}", 3, "artifact_integrity_error"},
-		{"corrupt listing", []string{"runs", "list"}, corruptStatus, "{}", 3, "artifact_integrity_error"},
+		{"default config", []string{"config", "check"}, "", "", false, 2, "config_not_found"},
+		{"explicit config", []string{"--config", "secret-name", "config", "check"}, "", "", false, 2, "config_path_not_found"},
+		{"default insights config", []string{"runs", "stats", "unit"}, "", "", false, 2, "config_not_found"},
+		{"explicit insights config", []string{"runs", "estimate", "unit", "--elapsed-ms", "1", "--config", "secret-name"}, "", "", false, 2, "config_path_not_found"},
+		{"invalid config", []string{"--config", malformedConfig, "config", "check"}, malformedConfig, "version: bad", false, 2, "config_invalid"},
+		{"invalid insights config", []string{"--config", malformedConfig, "runs", "stats", "unit"}, malformedConfig, "version: bad", false, 2, "config_invalid"},
+		{"invalid stored rule", []string{"config", "check"}, ".gaori/tester/rules/bad.yaml", "rule: [", false, 2, "config_invalid"},
+		{"missing sample", []string{"config", "check", "--sample", "secret-name"}, "", "", false, 2, "input_unreadable"},
+		{"missing detect input", []string{"parsers", "detect", "secret-name"}, "", "", false, 2, "input_unreadable"},
+		{"missing summary", []string{"excerpt", "--summary", "secret-name", "F001"}, "", "", false, 2, "input_unreadable"},
+		{"nonregular summary", []string{"excerpt", "--summary", ".", "F001"}, "", "", false, 2, "input_unreadable"},
+		{"malformed summary", []string{"excerpt", "--summary", "bad.json", "F001"}, "bad.json", "{", false, 2, "input_unreadable"},
+		{"null summary", []string{"excerpt", "--summary", "bad.json", "F001"}, "bad.json", "null", false, 2, "input_unreadable"},
+		{"oversized summary", []string{"excerpt", "--summary", "large.json", "F001"}, "large.json", strings.Repeat(" ", 65536) + "{}", false, 2, "input_unreadable"},
+		{"unknown summary failure", []string{"excerpt", "--summary", "summary.json", "F001"}, "summary.json", "{}", false, 2, "invalid_arguments"},
+		{"unsafe excerpt reference", []string{"excerpt", "--summary", "summary.json", "F001"}, "summary.json", `{"failures":[{"id":"F001","excerpt":"../secret-name"}]}`, false, 3, "artifact_integrity_error"},
+		{"unconfigured command", []string{"runs", "stats", "secret-name"}, "", "", false, 2, "invalid_arguments"},
+		{"corrupt history", []string{"runs", "stats", "unit"}, corruptStatus, "{}", true, 3, "artifact_integrity_error"},
+		{"corrupt listing", []string{"runs", "list"}, corruptStatus, "{}", false, 3, "artifact_integrity_error"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := t.TempDir()
@@ -280,7 +281,15 @@ func TestObservationReadErrorMapping(t *testing.T) {
 				if err := os.MkdirAll(filepath.Dir(filename), 0o755); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(filename, []byte(tc.content), 0o644); err != nil {
+				if tc.symlink {
+					outside := filepath.Join(t.TempDir(), "outside.json")
+					if err := os.WriteFile(outside, []byte(tc.content), 0o644); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Symlink(outside, filename); err != nil {
+						t.Skipf("symlink unsupported: %v", err)
+					}
+				} else if err := os.WriteFile(filename, []byte(tc.content), 0o644); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -291,6 +300,30 @@ func TestObservationReadErrorMapping(t *testing.T) {
 			requireObservationErrorJSON(t, []byte(stdout), tc.code)
 		})
 	}
+	t.Run("corrupt regular history skipped", func(t *testing.T) {
+		repo := t.TempDir()
+		writeRunsInsightConfig(t, repo)
+		filename := filepath.Join(repo, corruptStatus)
+		if err := os.MkdirAll(filepath.Dir(filename), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filename, []byte("{}"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		exit, stdout, stderr := runMain(t, "--repo", repo, "--json", "runs", "stats", "unit")
+		if exit != 0 || stderr != "" {
+			t.Fatalf("exit=%d stdout=%q stderr=%q", exit, stdout, stderr)
+		}
+		var stats struct {
+			SkippedRuns int `json:"skipped_runs"`
+		}
+		if err := json.Unmarshal(requireObservationJSON(t, []byte(stdout), "gaori.runs-stats/v1")["data"], &stats); err != nil {
+			t.Fatal(err)
+		}
+		if stats.SkippedRuns != 1 {
+			t.Fatalf("skipped_runs=%d, want 1", stats.SkippedRuns)
+		}
+	})
 }
 
 func TestIsSafeExcerptReference(t *testing.T) {

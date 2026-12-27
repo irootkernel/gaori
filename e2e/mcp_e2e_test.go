@@ -805,3 +805,71 @@ func TestBinaryMCPListsCompletedStandaloneEvidence(t *testing.T) {
 		t.Fatalf("listing exposed an invocation identity: %s", encoded)
 	}
 }
+
+func TestBinaryMCPInsightsResilientToSummarizeAndCorruption(t *testing.T) {
+	t.Parallel()
+	root := projectRoot(t)
+	bin := buildBinary(t, root)
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, ".gaori"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	config := "version: 2\ncommands:\n  fail:\n    command: [\"sh\", \"-c\", \"echo boom; exit 7\"]\n    tags: [unit]\n    parser: generic\n    timeout_sec: 30\n  slow:\n    command: [\"sh\", \"-c\", \"sleep 30\"]\n    tags: [unit]\n    parser: generic\n    timeout_sec: 30\n"
+	if err := os.WriteFile(filepath.Join(repo, ".gaori", "tester.yaml"), []byte(config), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	command := exec.Command(bin, "--repo", repo, "mcp")
+	command.Dir = repo
+	client := mcp.NewClient(&mcp.Implementation{Name: "gaori-e2e", Version: "v1"}, nil)
+	session, err := client.Connect(ctx, &mcp.CommandTransport{Command: command}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := session.Close(); err != nil {
+			t.Errorf("close MCP session: %v", err)
+		}
+	}()
+
+	finished := callMCPTool[mcpBinarySnapshot](t, ctx, session, "start_configured_run", map[string]any{"command_id": "fail"})
+	finished = awaitMCPFinish(t, ctx, session, finished)
+	rawPath := filepath.Join(repo, filepath.FromSlash(finished.Result.RawLog))
+	runBinaryJSON(t, bin, repo, "summarize", rawPath)
+
+	runsDir := filepath.Join(repo, ".gaori", "runs", "standalone")
+	corruptDir := filepath.Join(runsDir, "20260101T000000")
+	foreignDir := filepath.Join(runsDir, "20260102T000000")
+	if err := os.MkdirAll(corruptDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(foreignDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(corruptDir, "fail.status.json"), []byte("{truncated"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(foreignDir, "other.status.json"), []byte("{broken"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	stats := callMCPTool[struct {
+		Schema                string `json:"schema"`
+		ObservedTerminalCount int    `json:"observed_terminal_count"`
+		SkippedRuns           int    `json:"skipped_runs"`
+	}](t, ctx, session, "get_command_stats", map[string]any{"command_id": "fail"})
+	if stats.Schema != "gaori-command-stats.v1" || stats.ObservedTerminalCount != 1 || stats.SkippedRuns != 2 {
+		t.Fatalf("unexpected resilient MCP stats = %+v", stats)
+	}
+
+	slow := callMCPTool[mcpBinarySnapshot](t, ctx, session, "start_configured_run", map[string]any{"command_id": "slow"})
+	slow = callMCPTool[mcpBinarySnapshot](t, ctx, session, "wait_run", map[string]any{"invocation_id": slow.InvocationID, "after_revision": slow.Revision, "timeout_ms": 5000})
+	live := callMCPTool[mcpBinaryRunEstimate](t, ctx, session, "estimate_run", map[string]any{"invocation_id": slow.InvocationID})
+	if live.Phase != "executing" || live.Estimate == nil {
+		t.Fatalf("unexpected resilient MCP estimate = %+v", live)
+	}
+	callMCPTool[mcpBinaryCancelOutput](t, ctx, session, "cancel_run", map[string]any{"invocation_id": slow.InvocationID})
+	awaitMCPFinish(t, ctx, session, slow)
+}

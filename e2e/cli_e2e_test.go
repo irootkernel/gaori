@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/irootkernel/gaori/internal/artifacts"
 	"github.com/irootkernel/gaori/internal/insights"
@@ -1343,6 +1344,144 @@ func TestBinaryRunInsightsAreArtifactBackedAndReadOnly(t *testing.T) {
 	if err != nil || len(after) != len(before) {
 		t.Fatalf("insights changed standalone evidence: before=%d after=%d err=%v", len(before), len(after), err)
 	}
+}
+
+func TestBinaryInsightsResilientToSummarizeSkewAndCorruption(t *testing.T) {
+	t.Parallel()
+	root := projectRoot(t)
+	bin := buildBinary(t, root)
+	repo := testkit.NewRepoDir(t)
+	writeE2EConfig(t, repo, "#!/bin/sh\necho ok\n")
+
+	var firstRaw string
+	for i := range 5 {
+		res := runBinaryJSON(t, bin, repo, "run", "unit")
+		if i == 0 {
+			firstRaw = filepath.Join(repo, filepath.FromSlash(res.RawLog))
+		}
+	}
+	// Summarize the raw log into standalone history.
+	runBinaryJSON(t, bin, repo, "summarize", firstRaw)
+
+	// Add a clock-skewed run (+5s wall clock vs monotonic duration).
+	runsDir := filepath.Join(repo, ".gaori", "runs", "standalone")
+	entries, err := os.ReadDir(runsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var skewedSummaryPath, skewedStatusPath string
+	for _, entry := range entries {
+		sp := filepath.Join(runsDir, entry.Name(), "unit.summary.json")
+		st := filepath.Join(runsDir, entry.Name(), "unit.status.json")
+		rawStatus, readErr := os.ReadFile(st)
+		if readErr != nil {
+			continue
+		}
+		var status model.Status
+		if json.Unmarshal(rawStatus, &status) == nil && status.DurationMS != nil {
+			skewedSummaryPath, skewedStatusPath = sp, st
+			break
+		}
+	}
+	if skewedSummaryPath == "" {
+		t.Fatal("expected an executed standalone run")
+	}
+	sumBytes, err := os.ReadFile(skewedSummaryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sum model.Summary
+	if err := json.Unmarshal(sumBytes, &sum); err != nil {
+		t.Fatal(err)
+	}
+	sum.EndedAt = sum.EndedAt.Add(5 * time.Second)
+	updatedSum, err := json.Marshal(sum)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(skewedSummaryPath, updatedSum, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stBytes, err := os.ReadFile(skewedStatusPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st model.Status
+	if err := json.Unmarshal(stBytes, &st); err != nil {
+		t.Fatal(err)
+	}
+	st.SummarySHA256 = artifacts.SHA256(updatedSum)
+	st.UpdatedAt = sum.EndedAt
+	st.StatusHash = artifacts.ComputeStatusHash(st)
+	updatedSt, err := json.Marshal(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(skewedStatusPath, updatedSt, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Add a foreign broken run directory; must be ignored without incrementing skipped_runs.
+	foreignDir := filepath.Join(runsDir, "20260101T000000")
+	if err := os.MkdirAll(foreignDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(foreignDir, "lint.status.json"), []byte("{broken"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify stats and estimate succeed with zero stderr, observed=5, skipped=1 (summarize).
+	invokeRead := func(args ...string) []byte {
+		t.Helper()
+		cmd := exec.Command(bin, append([]string{"--repo", repo, "--json"}, args...)...)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		if err := cmd.Run(); err != nil || stderr.Len() != 0 {
+			t.Fatalf("gaori %v: err=%v stderr=%q stdout=%s", args, err, stderr.String(), stdout.String())
+		}
+		return stdout.Bytes()
+	}
+	var stats insights.CommandStats
+	if err := json.Unmarshal(binaryObservationFields(t, invokeRead("runs", "stats", "unit"), "gaori.runs-stats/v1")["data"], &stats); err != nil {
+		t.Fatal(err)
+	}
+	if stats.ObservedTerminalCount != 5 || stats.SkippedRuns != 1 {
+		t.Fatalf("summarize+skew stats=%+v, want observed=5 skipped=1", stats)
+	}
+	var estimate insights.Estimate
+	if err := json.Unmarshal(binaryObservationFields(t, invokeRead("runs", "estimate", "unit", "--elapsed-ms", "1"), "gaori.runs-estimate/v1")["data"], &estimate); err != nil {
+		t.Fatal(err)
+	}
+	if estimate.Availability != insights.Available || estimate.SuccessfulSampleCount != 5 {
+		t.Fatalf("summarize+skew estimate=%+v", estimate)
+	}
+
+	// Corrupt one regular summary.json; stats and estimate stay exit 0 with zero stderr.
+	if err := os.WriteFile(skewedSummaryPath, []byte("{truncated"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(binaryObservationFields(t, invokeRead("runs", "stats", "unit"), "gaori.runs-stats/v1")["data"], &stats); err != nil {
+		t.Fatal(err)
+	}
+	if stats.ObservedTerminalCount != 4 || stats.SkippedRuns != 2 {
+		t.Fatalf("corrupt-run stats=%+v, want observed=4 skipped=2", stats)
+	}
+	invokeRead("runs", "estimate", "unit", "--elapsed-ms", "1")
+
+	// Replace the corrupted summary.json with a symlink; both commands must fail closed with exit 3.
+	outside := filepath.Join(t.TempDir(), "outside.json")
+	if err := os.WriteFile(outside, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(skewedSummaryPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, skewedSummaryPath); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	requireBinaryObservationError(t, invokeObservationBinary(t, bin, repo, 3, "--json", "runs", "stats", "unit"), "artifact_integrity_error")
+	requireBinaryObservationError(t, invokeObservationBinary(t, bin, repo, 3, "--json", "runs", "estimate", "unit", "--elapsed-ms", "1"), "artifact_integrity_error")
 }
 
 func buildBinary(t *testing.T, root string) string {
