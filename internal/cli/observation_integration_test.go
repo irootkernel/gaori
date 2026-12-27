@@ -24,13 +24,12 @@ const (
 	nextObservationAttempt   = "00000000-0000-4000-8000-000000000002"
 )
 
-func observationIntegrationPair(t *testing.T, repo, command, attempt, content string) (model.ArtifactPaths, model.Status, model.Summary) {
+func observationIntegrationPairWithRef(t *testing.T, repo, command, attempt, reference, content string) (model.ArtifactPaths, model.Status, model.Summary) {
 	t.Helper()
 	paths, err := artifacts.PreparePaths(repo, "", "slot", command)
 	if err != nil {
 		t.Fatal(err)
 	}
-	reference := "excerpts/F001.log"
 	if err := artifacts.WriteExcerpt(paths, filepath.Join(paths.BaseDir, filepath.FromSlash(reference)), content); err != nil {
 		t.Fatal(err)
 	}
@@ -51,6 +50,11 @@ func observationIntegrationPair(t *testing.T, repo, command, attempt, content st
 		RawLogSHA256: summary.RawLogSHA256, FailureSignatures: artifacts.FailureSignatureHashes(summary.Failures),
 	}
 	return paths, status, summary
+}
+
+func observationIntegrationPair(t *testing.T, repo, command, attempt, content string) (model.ArtifactPaths, model.Status, model.Summary) {
+	t.Helper()
+	return observationIntegrationPairWithRef(t, repo, command, attempt, "excerpts/"+command+"-F001.log", content)
 }
 
 func publishObservationIntegrationPair(t *testing.T, paths model.ArtifactPaths, status model.Status, summary model.Summary) {
@@ -177,8 +181,38 @@ func TestObservationAttemptBinding(t *testing.T) {
 	checkObservationIntegrationError(t, repo, "attempt_mismatch", false, "excerpt", "--attempt-id", firstObservationAttempt, integrationObservationID, "F001")
 	otherPaths, otherStatus, otherSummary := observationIntegrationPair(t, repo, "other", firstObservationAttempt, "different F001 content")
 	publishObservationIntegrationPair(t, otherPaths, otherStatus, otherSummary)
-	checkObservationIntegrationError(t, repo, "artifact_integrity_error", false, "excerpt", "--attempt-id", nextObservationAttempt, integrationObservationID, "F001")
-	_ = runObservationIntegration(t, repo, 0, "excerpt", "scoped.slot.other", "F001")
+	unitExcerpt := observationIntegrationData(t, runObservationIntegration(t, repo, 0, "excerpt", "--attempt-id", nextObservationAttempt, integrationObservationID, "F001"), excerptObservationSchema)
+	var gotUnit excerptObservationData
+	if err := json.Unmarshal(unitExcerpt, &gotUnit); err != nil || gotUnit.Content != "excerpt for "+nextObservationAttempt || gotUnit.DigestStatus != "verified" {
+		t.Fatalf("scoped unit excerpt collided with other command: %+v err=%v", gotUnit, err)
+	}
+	otherExcerpt := observationIntegrationData(t, runObservationIntegration(t, repo, 0, "excerpt", "--attempt-id", firstObservationAttempt, "scoped.slot.other", "F001"), excerptObservationSchema)
+	var gotOther excerptObservationData
+	if err := json.Unmarshal(otherExcerpt, &gotOther); err != nil || gotOther.Content != "different F001 content" || gotOther.DigestStatus != "verified" {
+		t.Fatalf("scoped other excerpt mismatch: %+v err=%v", gotOther, err)
+	}
+
+	t.Run("tampered excerpt bytes fail integrity", func(t *testing.T) {
+		t.Parallel()
+		tamperRepo := t.TempDir()
+		paths, status, summary := observationIntegrationPair(t, tamperRepo, "unit", firstObservationAttempt, "original excerpt")
+		publishObservationIntegrationPair(t, paths, status, summary)
+		if err := os.WriteFile(filepath.Join(paths.ExcerptsDir, "unit-F001.log"), []byte("tampered excerpt"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		checkObservationIntegrationError(t, tamperRepo, "artifact_integrity_error", false, "excerpt", "--attempt-id", firstObservationAttempt, integrationObservationID, "F001")
+	})
+
+	t.Run("legacy excerpts/F001.log collision fails integrity", func(t *testing.T) {
+		t.Parallel()
+		legacyRepo := t.TempDir()
+		unitPaths, unitStatus, unitSummary := observationIntegrationPairWithRef(t, legacyRepo, "unit", nextObservationAttempt, "excerpts/F001.log", "unit legacy excerpt")
+		publishObservationIntegrationPair(t, unitPaths, unitStatus, unitSummary)
+		legacyOtherPaths, legacyOtherStatus, legacyOtherSummary := observationIntegrationPairWithRef(t, legacyRepo, "other", firstObservationAttempt, "excerpts/F001.log", "other legacy excerpt")
+		publishObservationIntegrationPair(t, legacyOtherPaths, legacyOtherStatus, legacyOtherSummary)
+		checkObservationIntegrationError(t, legacyRepo, "artifact_integrity_error", false, "excerpt", "--attempt-id", nextObservationAttempt, integrationObservationID, "F001")
+		_ = runObservationIntegration(t, legacyRepo, 0, "excerpt", "scoped.slot.other", "F001")
+	})
 }
 
 func TestObservationLegacyAndSensitivity(t *testing.T) {
@@ -227,7 +261,7 @@ func TestObservationLegacyAndSensitivity(t *testing.T) {
 	checkObservationIntegrationError(t, repo, "excerpt_unverified_legacy", false, "excerpt", integrationObservationID, "F001")
 	checkObservationIntegrationError(t, repo, "attempt_mismatch", false, "runs", "show", "--attempt-id", firstObservationAttempt, integrationObservationID)
 	checkObservationIntegrationError(t, repo, "attempt_mismatch", false, "excerpt", "--attempt-id", firstObservationAttempt, integrationObservationID, "F001")
-	if data := observationIntegrationData(t, runObservationIntegration(t, repo, 0, "excerpt", "--summary", paths.SummaryJSON, "F001"), excerptObservationSchema); string(data) != `{"content":"evidence","excerpt_path":"excerpts/F001.log","failure_id":"F001"}` {
+	if data := observationIntegrationData(t, runObservationIntegration(t, repo, 0, "excerpt", "--summary", paths.SummaryJSON, "F001"), excerptObservationSchema); string(data) != `{"content":"evidence","excerpt_path":"excerpts/unit-F001.log","failure_id":"F001"}` {
 		t.Fatalf("legacy data=%s", data)
 	}
 }

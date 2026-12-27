@@ -383,7 +383,7 @@ When a run ID is supplied:
 .gaori/runs/scoped/<run_id>/artifacts/test/<command-id>.status.json
 .gaori/runs/scoped/<run_id>/artifacts/test/<command-id>.running.json
 .gaori/runs/scoped/<run_id>/artifacts/test/.<command-id>.running.lock
-.gaori/runs/scoped/<run_id>/artifacts/test/excerpts/<failure-id>.log
+.gaori/runs/scoped/<run_id>/artifacts/test/excerpts/<command-id>-<failure-id>.log
 ```
 
 Standalone mode may write to:
@@ -400,7 +400,7 @@ Standalone mode may write to:
 Standalone run directories are reserved atomically. The timestamp-only name is tried first, followed by zero-padded numeric suffixes on collision, so configured, ad-hoc, and summarize operations cannot reuse an existing standalone directory. Explicit `--run-id` paths are fixed compatibility paths and do not use this suffix allocator.
 
 Failure IDs such as `F001` are summary-local identifiers. Excerpt lookup is deterministic through summary context, not by assuming failure IDs are globally unique.
-The summary stores each excerpt as a summary-directory-relative reference such as `excerpts/F001.log`. Artifact-bearing identifiers use `[A-Za-z0-9][A-Za-z0-9_-]*`; canonical containment checks reject absolute paths, traversal, cross-run references, dangling links, and symlinks that resolve outside the selected boundary.
+The summary stores each excerpt as a summary-directory-relative reference: `excerpts/<failure-id>.log` (such as `excerpts/F001.log`) for standalone and `--output-dir` runs, and `excerpts/<command-id>-<failure-id>.log` using the unredacted literal validated `metadata.CommandID` when `--run-id` is supplied. Artifact-bearing identifiers use `[A-Za-z0-9][A-Za-z0-9_-]*`; the CLI validator `isSafeExcerptReference` enforces flat single-segment filenames under `excerpts/` (while `ObservedRun.readExcerptFile` keeps `os.Root`-contained relative path validation), `writeExcerpts` binds directly to `failure.Excerpt`, and canonical containment checks reject absolute paths, traversal, cross-run references, dangling links, and symlinks that resolve outside the selected boundary. Legacy scoped summaries recording `excerpts/<failure-id>.log` remain readable with zero compatibility branch across both run-addressed and local `--summary` reads; verified run-addressed reads retain `excerpt_sha256` authentication and fail with `artifact_integrity_error` (exit `3`) on tampered digests or legacy cross-command collisions.
 
 The containment boundary depends on the operation:
 

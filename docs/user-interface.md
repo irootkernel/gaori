@@ -260,7 +260,7 @@ gaori --config .gaori/tester.yaml --run-id example-run run unit
 # writes .gaori/runs/scoped/example-run/artifacts/test/unit.summary.json
 # writes .gaori/runs/scoped/example-run/artifacts/test/unit.summary.md
 # writes .gaori/runs/scoped/example-run/artifacts/test/unit.status.json
-# writes .gaori/runs/scoped/example-run/artifacts/test/excerpts/F001.log
+# writes .gaori/runs/scoped/example-run/artifacts/test/excerpts/unit-F001.log
 ```
 
 Ad-hoc run without project config commands:
@@ -278,7 +278,7 @@ gaori --run-id summarize-example summarize fixtures/unit.raw.log
 # writes .gaori/runs/scoped/summarize-example/artifacts/test/unit.summary.json
 # writes .gaori/runs/scoped/summarize-example/artifacts/test/unit.summary.md
 # writes .gaori/runs/scoped/summarize-example/artifacts/test/unit.status.json
-# writes .gaori/runs/scoped/summarize-example/artifacts/test/excerpts/F001.log
+# writes .gaori/runs/scoped/summarize-example/artifacts/test/excerpts/unit-F001.log
 ```
 
 Deterministic excerpt lookup after either `run` or `summarize`:
@@ -466,7 +466,7 @@ skill is installed or activated by the binary or a Make target.
 - If extraction fails internally, summarize still preserves the copied raw log and writes degraded `internal_error` summary/status artifacts with exit code `4`; the diagnostic is emitted on stderr.
 - Without `--run-id` or `--output-dir`, summarize copies the input raw log into a newly allocated `.gaori/runs/standalone/<UTC-timestamp>[-NNN]/` directory and writes derived artifacts there. `--output-dir` uses the same collision-free allocation under `<output-dir>/runs/`; `--run-id` retains the fixed run-scoped layout. The original input remains unchanged.
 - Each summarize operation stores a complete raw-log copy in its artifact directory, so repeated summarization increases local storage usage in proportion to the source log size.
-- Summary JSON stores excerpt references relative to the summary directory, such as `excerpts/F001.log`. An absolute `--summary` input remains valid, while absolute, traversal, cross-run, dangling, symlink-escaping, and oversized embedded references fail with artifact exit code `3`.
+- Summary JSON stores excerpt references relative to the summary directory: standalone and `--output-dir` runs write `excerpts/<failure-id>.log` (such as `excerpts/F001.log`), while `--run-id <id>` runs write `excerpts/<command-id>-<failure-id>.log` using the unredacted literal `<command-id>` so multiple failing commands under one run ID do not collide. The CLI validator enforces flat single-segment filenames under `excerpts/`. Legacy scoped summaries recording `excerpts/<failure-id>.log` remain readable via both run-addressed `excerpt` (keeping `excerpt_sha256` verification) and local `excerpt --summary`. An absolute `--summary` input remains valid, while absolute, traversal, nested, cross-run, dangling, symlink-escaping, and oversized embedded references fail with artifact exit code `3`.
 - Inferred `command_id` and tag values are redacted in summary, status, and console metadata. The copied raw-log and derived artifact references retain their literal filenames so they remain resolvable.
 
 ## Exit code guidance
@@ -521,7 +521,7 @@ Raw log SHA-256: sha256:...
 
 - File: src/foo.test.ts:42
 - Test: renders empty state
-- Excerpt: excerpts/F001.log
+- Excerpt: excerpts/unit-F001.log
 
 ## Notes
 

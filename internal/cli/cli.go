@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -871,8 +872,13 @@ func materializeArtifactsWithWriter(req model.RunRequest, cfg model.Config, path
 		Failures:        cloneFailures(runOutput.Failures),
 		Warnings:        slices.Clone(runOutput.Warnings),
 	}
+	rawCommandID := metadata.CommandID
+	scopedCommandID := ""
+	if req.RunID != "" {
+		scopedCommandID = rawCommandID
+	}
 	redactSummary(&summary, redactor, cfg.NoiseFilters)
-	excerptContents, err := prepareExcerpts(redactor, cfg.NoiseFilters, snapshot, summary.Failures)
+	excerptContents, err := prepareExcerpts(redactor, cfg.NoiseFilters, snapshot, scopedCommandID, summary.Failures)
 	if err != nil {
 		return runResult{}, err
 	}
@@ -987,7 +993,7 @@ func analysisSnapshot(paths model.ArtifactPaths, captured rawevidence.Snapshot, 
 	return rawevidence.Snapshot{Text: text.String(), SHA256: captured.SHA256, TotalBytes: read}, nil
 }
 
-func prepareExcerpts(redactor safety.Redactor, noiseFilters []string, snapshot rawevidence.Snapshot, failures []model.Failure) ([]string, error) {
+func prepareExcerpts(redactor safety.Redactor, noiseFilters []string, snapshot rawevidence.Snapshot, scopedCommandID string, failures []model.Failure) ([]string, error) {
 	candidates := failures[:min(len(failures), safety.MaxSummaryFailures)]
 	contents := make([]string, len(candidates))
 	for i := range candidates {
@@ -998,7 +1004,11 @@ func prepareExcerpts(redactor safety.Redactor, noiseFilters []string, snapshot r
 		}
 		redacted := safety.FilterNoise(redactor.Apply(content), noiseFilters)
 		contents[i] = strings.Clone(safety.BoundBytes(redacted, safety.MaxExcerptBytes))
-		failure.Excerpt = filepath.ToSlash(filepath.Join("excerpts", failure.ID+".log"))
+		filename := failure.ID + ".log"
+		if scopedCommandID != "" {
+			filename = scopedCommandID + "-" + failure.ID + ".log"
+		}
+		failure.Excerpt = "excerpts/" + filename
 		failure.ExcerptSHA256 = artifacts.SHA256([]byte(contents[i]))
 	}
 	return contents, nil
@@ -1010,7 +1020,10 @@ func writeExcerpts(paths model.ArtifactPaths, failures []model.Failure, contents
 		if err := safety.ValidateArtifactIdentifier("failure id", failure.ID); err != nil {
 			return nil, model.NewGaoriError(model.ExitCodeArtifactError, "write excerpt", err)
 		}
-		excerptPath := filepath.Join(paths.ExcerptsDir, failure.ID+".log")
+		if !isSafeExcerptReference(failure.Excerpt) {
+			return nil, model.NewGaoriError(model.ExitCodeArtifactError, "write excerpt", fmt.Errorf("unsafe excerpt reference %q", failure.Excerpt))
+		}
+		excerptPath := filepath.Join(paths.BaseDir, filepath.FromSlash(failure.Excerpt))
 		if err := artifacts.WriteExcerpt(paths, excerptPath, contents[i]); err != nil {
 			return nil, err
 		}
@@ -1205,11 +1218,8 @@ func readSummaryExcerpt(summaryRoot *os.Root, name string) (data []byte, err err
 }
 
 func isSafeExcerptReference(reference string) bool {
-	native := filepath.FromSlash(reference)
-	return reference != "" &&
-		!filepath.IsAbs(native) &&
-		filepath.ToSlash(filepath.Clean(native)) == reference &&
-		strings.HasPrefix(reference, "excerpts/")
+	name, ok := strings.CutPrefix(reference, "excerpts/")
+	return ok && fs.ValidPath(name) && name != "." && !strings.ContainsAny(name, `/\:`)
 }
 
 func writeVersion(w io.Writer, info BuildInfo, jsonMode bool) {

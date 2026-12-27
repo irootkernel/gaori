@@ -278,7 +278,7 @@ func runDocumentedCommand(t *testing.T, bin, repo string, expectedExit int, args
 func assertDocumentedArtifacts(t *testing.T, repo, runID string) {
 	t.Helper()
 	base := filepath.Join(repo, ".gaori", "runs", "scoped", runID, "artifacts", "test")
-	for _, name := range []string{"unit.raw.log", "unit.summary.json", "unit.summary.md", "unit.status.json", "excerpts/F001.log"} {
+	for _, name := range []string{"unit.raw.log", "unit.summary.json", "unit.summary.md", "unit.status.json", "excerpts/unit-F001.log"} {
 		if _, err := os.Stat(filepath.Join(base, filepath.FromSlash(name))); err != nil {
 			t.Fatalf("documented artifact %s is missing: %v", name, err)
 		}

@@ -65,6 +65,7 @@ scaling was qualified by the historical LOMEM campaign; since FLOG-012,
 | `GAORI-REQ-RQART-005` | `TestConfiguredRunAndExcerpt`; `TestBinaryJSONRedactsCommandMetadata`; `TestArchitectureJSONContractExamplesMatchFreshRunArtifacts` |
 | `GAORI-REQ-RQART-006` | `TestConfiguredRunAndExcerpt`; `TestExcerptSymlinkContainment` |
 | `GAORI-REQ-RQART-007` | `TestArtifactOutputDirectories`; `TestRunIDArtifactLayout` |
+| `GAORI-REQ-RQART-008` | `TestIsSafeExcerptReference`; `TestPrepareAndWriteExcerptsNamespacingAndValidation`; `TestObservationAttemptBinding`; `TestObservationLegacyAndSensitivity`; `TestDocumentedCLIWorkflowAgainstFreshFixture`; `TestBinaryScopedExcerptNamespacingAndLegacyReadback` |
 | `GAORI-REQ-RQCLE-001` | `TestCleanCommandContract`; `TestBinaryCleanContract` |
 | `GAORI-REQ-RQCLE-002` | `TestCleanCommandContract`; `TestBinaryCleanContract` |
 | `GAORI-REQ-RQCLE-003` | `TestCleanStandaloneSelectsCompletedRunsAndPreservesOtherState`; `TestCleanCutoffUsesWholeUTCDays`; `TestBinaryCleanContract` |

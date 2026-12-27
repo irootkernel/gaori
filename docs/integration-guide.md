@@ -261,10 +261,10 @@ With `--run-id`, artifacts are written under:
 .gaori/runs/scoped/<run_id>/artifacts/test/<command-id>.raw.log
 .gaori/runs/scoped/<run_id>/artifacts/test/<command-id>.running.json   # non-authoritative; present while running, briefly during publish-to-unlink, or abandoned
 .gaori/runs/scoped/<run_id>/artifacts/test/.<command-id>.running.lock # hidden Unix fixed-slot writer lock
-.gaori/runs/scoped/<run_id>/artifacts/test/excerpts/<failure-id>.log
+.gaori/runs/scoped/<run_id>/artifacts/test/excerpts/<command-id>-<failure-id>.log
 ```
 
-Derived artifacts are published atomically via same-directory hidden temporary files (`os.Root` rename) in strict order: `excerpts/*.log` -> `summary.md` -> `summary.json` -> `status.json`. Every run and `summarize` execution echoes a random per-execution `attempt_id` in `summary.json` and `status.json` (and in `<command-id>.running.json` for runs) outside the ten `status_hash` inputs; legacy artifacts without `attempt_id` remain readable without backfill.
+Derived artifacts are published atomically via same-directory hidden temporary files (`os.Root` rename) in strict order: `excerpts/*.log` -> `summary.md` -> `summary.json` -> `status.json`. Scoped `--run-id` runs name excerpts `excerpts/<command-id>-<failure-id>.log` using the unredacted literal `<command-id>` while standalone and `--output-dir` runs keep `excerpts/<failure-id>.log`; legacy scoped summaries recording `excerpts/<failure-id>.log` remain readable without backfill (run-addressed `excerpt` retains `excerpt_sha256` authentication). Every run and `summarize` execution echoes a random per-execution `attempt_id` in `summary.json` and `status.json` (and in `<command-id>.running.json` for runs) outside the ten `status_hash` inputs; legacy artifacts without `attempt_id` remain readable without backfill.
 
 New terminal status artifacts use `schema: gaori-status.v1`. They echo the captured Git pair when available and record whether any redaction patterns were configured. Status `duration_ms` matches the summary for executions and is `null` for `summarize`, whose summary keeps `0`. The status `summary_sha256` covers each retained failure's `excerpt_sha256`, which hashes the exact published excerpt bytes. Legacy artifacts can omit these additions.
 

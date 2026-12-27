@@ -23,6 +23,10 @@ Consolidates the untagged post-`v0.1.20` source deliveries (`LIVEM`, `OBSRV` Sta
 - Require a regular summary file of at most 64 KiB for local `excerpt --summary` reads.
 - Pin development and release-helper runtimes through one version manifest (`toolchains.env`) and explicit local setup and upgrade commands; fail when required runtimes are missing or mismatched instead of using system versions, and align routine `make test` (`test-e2e-system` lazy shared binary build, `-parallel=4`) and epic/release `make test-deploy` (`test-deploy-e2e`) stages with failure-only `.gaori/runs/` test diagnostic preservation.
 
+### Fixed
+
+- Namespace scoped `--run-id` failure excerpts as `excerpts/<command-id>-<failure-id>.log` using the unredacted literal validated `metadata.CommandID` (keeping `excerpts/<failure-id>.log` for standalone and `--output-dir` runs), tighten CLI `isSafeExcerptReference` to flat single-segment filenames under `excerpts/`, bind `writeExcerpts` directly to `failure.Excerpt`, and preserve zero-shim readback of legacy `excerpts/<failure-id>.log` summaries across run-addressed and local `--summary` reads (`ADR-0027`, `WFFIX-002`).
+
 ## v0.1.20 - 2026-11-09
 
 ### Changed

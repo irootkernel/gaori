@@ -13,6 +13,8 @@ import (
 
 	"github.com/irootkernel/gaori/internal/artifacts"
 	"github.com/irootkernel/gaori/internal/model"
+	"github.com/irootkernel/gaori/internal/rawevidence"
+	"github.com/irootkernel/gaori/internal/safety"
 )
 
 func TestObservationArgumentsAndEnvelopes(t *testing.T) {
@@ -289,4 +291,124 @@ func TestObservationReadErrorMapping(t *testing.T) {
 			requireObservationErrorJSON(t, []byte(stdout), tc.code)
 		})
 	}
+}
+
+func TestIsSafeExcerptReference(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		reference string
+		want      bool
+	}{
+		{"excerpts/F001.log", true},
+		{"excerpts/unit-F001.log", true},
+		{"excerpts/a_b-c-F001.log", true},
+		{"excerpts/sub/F001.log", false},
+		{"excerpts/../F001.log", false},
+		{"excerpts/.", false},
+		{"excerpts/..", false},
+		{"excerpts/", false},
+		{`excerpts/a\b.log`, false},
+		{"excerpts/a:b.log", false},
+		{"foo/F001.log", false},
+		{"/tmp/F001.log", false},
+		{"", false},
+	} {
+		if got := isSafeExcerptReference(tc.reference); got != tc.want {
+			t.Errorf("isSafeExcerptReference(%q) = %v, want %v", tc.reference, got, tc.want)
+		}
+	}
+}
+
+func TestPrepareAndWriteExcerptsNamespacingAndValidation(t *testing.T) {
+	t.Parallel()
+	redactor, err := safety.NewRedactor([]model.RedactionPattern{{
+		Name: "cmd", Regex: "secret", Replace: "<redacted>",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := rawevidence.Snapshot{Text: "token=secret failure\n", TotalBytes: 21}
+	makeFailures := func() []model.Failure {
+		return []model.Failure{{ID: "F001", RawSpan: model.RawSpan{StartByte: 0, EndByte: len(snapshot.Text)}}}
+	}
+
+	t.Run("standalone keeps excerpts/F001.log", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		paths, err := artifacts.PreparePaths(repo, "", "", "unit")
+		if err != nil {
+			t.Fatal(err)
+		}
+		failures := makeFailures()
+		contents, err := prepareExcerpts(redactor, nil, snapshot, "", failures)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if failures[0].Excerpt != "excerpts/F001.log" {
+			t.Fatalf("standalone excerpt = %q, want excerpts/F001.log", failures[0].Excerpt)
+		}
+		manifest, err := writeExcerpts(paths, failures, contents)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if manifest["F001"].Reference != "excerpts/F001.log" {
+			t.Fatalf("manifest ref = %q", manifest["F001"].Reference)
+		}
+		if _, err := os.Stat(filepath.Join(paths.ExcerptsDir, "F001.log")); err != nil {
+			t.Fatalf("expected standalone excerpt file: %v", err)
+		}
+	})
+
+	t.Run("scoped uses unredacted literal command id", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		const rawCommandID = "cmd_secret_unit"
+		paths, err := artifacts.PreparePaths(repo, "", "slot", rawCommandID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		summary := model.Summary{
+			CommandID: rawCommandID,
+			Failures:  makeFailures(),
+		}
+		redactSummary(&summary, redactor, nil)
+		if summary.CommandID == rawCommandID {
+			t.Fatalf("expected summary.CommandID to be redacted, got %q", summary.CommandID)
+		}
+		contents, err := prepareExcerpts(redactor, nil, snapshot, rawCommandID, summary.Failures)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantRef := "excerpts/" + rawCommandID + "-F001.log"
+		if summary.Failures[0].Excerpt != wantRef {
+			t.Fatalf("scoped excerpt = %q, want %q", summary.Failures[0].Excerpt, wantRef)
+		}
+		manifest, err := writeExcerpts(paths, summary.Failures, contents)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if manifest["F001"].Reference != wantRef {
+			t.Fatalf("manifest ref = %q, want %q", manifest["F001"].Reference, wantRef)
+		}
+		if _, err := os.Stat(filepath.Join(paths.ExcerptsDir, rawCommandID+"-F001.log")); err != nil {
+			t.Fatalf("expected scoped excerpt file %s: %v", wantRef, err)
+		}
+	})
+
+	t.Run("writeExcerpts rejects invalid failure.Excerpt before writing", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		paths, err := artifacts.PreparePaths(repo, "", "slot", "unit")
+		if err != nil {
+			t.Fatal(err)
+		}
+		failures := []model.Failure{{ID: "F001", Excerpt: "excerpts/sub/F001.log"}}
+		if _, err := writeExcerpts(paths, failures, []string{"body"}); err == nil || model.ExitCodeFor(err) != int(model.ExitCodeArtifactError) {
+			t.Fatalf("expected artifact error for nested excerpt reference, got %v", err)
+		}
+		entries, err := os.ReadDir(paths.ExcerptsDir)
+		if err != nil || len(entries) != 0 {
+			t.Fatalf("expected no written files, entries=%v err=%v", entries, err)
+		}
+	})
 }
