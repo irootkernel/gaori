@@ -417,7 +417,7 @@ gaori clean --older-than 30d --dry-run
 gaori clean --older-than 30d
 ```
 
-Use `gaori clean --all --dry-run` to preview all eligible history. Cleanup requires exactly one of `--older-than <Nd>` or `--all`; omitting a selector fails without deleting anything. It only removes completed `.gaori/runs/standalone/` directories. Config, rules, proposals, toolchain metadata, incomplete runs, scoped runs, and `--output-dir` evidence remain unchanged.
+Use `gaori clean --all --dry-run` to preview all eligible completed standalone history. By default, `--scope standalone` requires exactly one of `--older-than <Nd>` or `--all` and only removes completed `.gaori/runs/standalone/` directories. Pass `--scope scoped --all` or `--scope all --all` (with optional `--run-id <id>` to restrict only the scoped portion) to include `.gaori/runs/scoped/<run-id>/` directories, and add `--include-incomplete` to include unlocked incomplete or `abandoned` runs while live advisory-locked runs stay protected. Config, rules, proposals, toolchain metadata, and `--output-dir` evidence remain unchanged.
 
 Inspect a scoped run and retrieve one verified failure excerpt. Copy `attempt_id` from `runs show --json` to bind either read to that attempt in a rerunnable slot. Standalone runs use their UTC timestamp directory name as the native ID.
 

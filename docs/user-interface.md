@@ -27,7 +27,7 @@ gaori run [--parser <parser>] [--timeout-sec <seconds>] [--context-ref <ref> ...
 gaori summarize [--parser <parser>] [--tag <tag> ...] [--context-ref <ref> ...] <raw-log>
 gaori excerpt --summary <summary-path> <failure-id>
 gaori excerpt [--attempt-id <uuid>] <native-id> <failure-id>
-gaori clean (--older-than <Nd> | --all) [--dry-run]
+gaori clean [--scope standalone|scoped|all] [--run-id <id>] (--older-than <Nd> | --all) [--include-incomplete] [--dry-run]
 gaori runs list [--scope standalone|scoped|all] [--run-id <id>] [--include-running] [--tag <tag> ...] [--status <status>] [--context-ref <ref>] [--limit <1..50>] [--cursor <token>]
 gaori runs show [--attempt-id <uuid>] <native-id>
 gaori runs stats <command-id> [--git-revision <full-object-id>] [--include-dirty] [--limit <1..50>]
@@ -106,7 +106,7 @@ Recommended global options:
 | `--run-id <id>` | Use the fixed `.gaori/runs/scoped/<run_id>/...` run-scoped artifact layout. |
 | `--json` | Print compact JSON result to stdout. |
 
-`clean` accepts only the global `--repo` and `--json` options. Config, run-scoped, and caller-selected output options are rejected because cleanup is fixed to completed evidence under the selected repository's `.gaori/runs/standalone/` directory.
+`clean` accepts the global `--repo`, `--run-id`, and `--json` options; `--config` and `--output-dir` are rejected with exit `2`. `--scope` defaults to `standalone` (`--older-than <Nd>` or `--all`). `--scope scoped` and `--scope all` require `--all` (rejecting `--older-than <Nd>` with exit `2`) and are the only scopes that accept `--run-id <id>` (under `--scope all`, `--run-id` restricts only the scoped portion). Absent `.gaori/runs/scoped/` or absent targeted `<run-id>` yields zero scoped counts without suppressing standalone cleanup under `--scope all`. Add `--include-incomplete` to delete unlocked incomplete or `abandoned` run directories while live advisory-locked runs (and `unknown`-lock non-terminal markers) stay protected. One unit equals one run directory (`.gaori/runs/standalone/<UTC-stamp>/` or full `.gaori/runs/scoped/<run-id>/`). JSON keeps the exact 6-field `CleanupResult` (`dry_run`, `selected_runs`, `selected_bytes`, `removed_runs`, `removed_bytes`, `skipped_runs`); human output reports `standalone run(s)`, `scoped run(s)`, or `run(s)` per scope.
 
 Global options may appear before or after a subcommand and its Gaori operands, so `gaori --json run unit` and `gaori run unit --json` are equivalent. For ad-hoc execution, the explicit `--` remains the ownership boundary: every following argument is passed to the child unchanged, including names such as `--json` or `--repo`.
 
@@ -496,8 +496,8 @@ skill is installed or activated by the binary or a Make target.
 | Missing, unreadable, or non-regular `config check --sample` raw log | `2` |
 | Missing, unreadable, or non-regular `rules test` or legacy `rules propose --raw-log` raw log | `2` |
 | Legacy `rules propose --raw-log` selection outside 1 to 256 KiB of original bytes | `2`, with no proposal written |
-| Missing, conflicting, or invalid cleanup selector | `2`, with no cleanup side effect |
-| Unsafe cleanup target or cleanup filesystem failure | `3` |
+| Missing, conflicting, or invalid cleanup selector (including `--run-id` outside explicit `scoped\|all` or `--older-than` outside `standalone`) | `2`, with no cleanup side effect |
+| Unsafe cleanup target (top-level symlink/non-dir, symlinked scoped `artifacts`/`test`, symlinked/non-regular top-level state file, or `.gaori` escape) or cleanup filesystem failure | `3` |
 
 An owned raw-artifact open, write, close, or validation failure—or Unix fixed-path `--run-id` live slot contention—uses artifact exit code `3`. A summarize source open, read, or close failure uses config exit code `2`, unless an artifact failure takes precedence. A mid-copy source-read failure or destination write/close failure may leave a partial raw log, but that invocation does not write new excerpts, summary/status artifacts, or their hashes; for `run`, an error after `<command-id>.running.json` is published releases locks and retains the unlocked marker on disk without touching any earlier `status.json` (`abandoned` classification). Because fixed `--run-id` paths can retain artifacts from an earlier invocation, callers must use the process exit and their own run/command uniqueness policy rather than artifact presence alone.
 

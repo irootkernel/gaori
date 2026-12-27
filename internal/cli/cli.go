@@ -315,7 +315,7 @@ func commandOptionNeedsValue(arg string, remaining []string) bool {
 	case "excerpt":
 		return trimmed == "summary" || trimmed == "attempt-id"
 	case "clean":
-		return trimmed == "older-than"
+		return trimmed == "older-than" || trimmed == "scope"
 	case "config", "runs", "rules":
 		if len(remaining) < 2 {
 			return false

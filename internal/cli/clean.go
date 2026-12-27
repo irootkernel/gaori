@@ -12,9 +12,10 @@ import (
 
 	"github.com/irootkernel/gaori/internal/artifacts"
 	"github.com/irootkernel/gaori/internal/model"
+	"github.com/irootkernel/gaori/internal/safety"
 )
 
-const cleanUsage = "usage: gaori clean (--older-than <Nd> | --all) [--dry-run]"
+const cleanUsage = "usage: gaori clean [--scope standalone|scoped|all] [--run-id <id>] (--older-than <Nd> | --all) [--include-incomplete] [--dry-run]"
 
 type singleCleanupAge struct {
 	value string
@@ -35,17 +36,20 @@ func (age *singleCleanupAge) Set(value string) error {
 }
 
 func cleanCommand(opts globalOptions, args []string, stdout, stderr io.Writer, now time.Time) int {
-	if opts.ConfigPath != "" || opts.OutputDir != "" || opts.RunID != "" {
-		writeLine(stderr, "clean supports only the --repo and --json global options")
+	if opts.configSet || opts.outputDirSet || opts.ConfigPath != "" || opts.OutputDir != "" {
+		writeLine(stderr, "clean supports only the --repo, --run-id, and --json global options")
 		return int(model.ExitCodeConfigError)
 	}
 
 	fs := flag.NewFlagSet("clean", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var olderThan singleCleanupAge
-	var all, dryRun bool
+	var scope string
+	var all, includeIncomplete, dryRun bool
+	fs.StringVar(&scope, "scope", artifacts.CleanScopeStandalone, "cleanup scope: standalone, scoped, or all")
 	fs.Var(&olderThan, "older-than", "completed runs older than Nd")
-	fs.BoolVar(&all, "all", false, "all completed historical runs")
+	fs.BoolVar(&all, "all", false, "all eligible runs in the selected scope")
+	fs.BoolVar(&includeIncomplete, "include-incomplete", false, "include unlocked incomplete or abandoned runs")
 	fs.BoolVar(&dryRun, "dry-run", false, "report without deleting")
 	if err := fs.Parse(args); err != nil {
 		writeLine(stderr, err)
@@ -56,13 +60,71 @@ func cleanCommand(opts globalOptions, args []string, stdout, stderr io.Writer, n
 		return int(model.ExitCodeConfigError)
 	}
 
+	scopeSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "scope" {
+			scopeSet = true
+		}
+	})
+	switch scope {
+	case artifacts.CleanScopeStandalone, artifacts.CleanScopeScoped, artifacts.CleanScopeAll:
+	default:
+		writef(stderr, "unsupported cleanup scope %q\n", scope)
+		writeLine(stderr, cleanUsage)
+		return int(model.ExitCodeConfigError)
+	}
+
+	if opts.runIDSet || opts.RunID != "" {
+		if !scopeSet || (scope != artifacts.CleanScopeScoped && scope != artifacts.CleanScopeAll) {
+			writeLine(stderr, "--run-id requires explicit --scope scoped or --scope all")
+			writeLine(stderr, cleanUsage)
+			return int(model.ExitCodeConfigError)
+		}
+		if err := safety.ValidateArtifactIdentifier("run id", opts.RunID); err != nil {
+			writeLine(stderr, err)
+			writeLine(stderr, cleanUsage)
+			return int(model.ExitCodeConfigError)
+		}
+	}
+
+	if scope != artifacts.CleanScopeStandalone {
+		if olderThan.set {
+			writeLine(stderr, "--older-than is supported only with --scope standalone")
+			writeLine(stderr, cleanUsage)
+			return int(model.ExitCodeConfigError)
+		}
+		if !all {
+			writeLine(stderr, "--all is required with --scope scoped or --scope all")
+			writeLine(stderr, cleanUsage)
+			return int(model.ExitCodeConfigError)
+		}
+	}
+
+	if (olderThan.set && all) || (!olderThan.set && !all) {
+		writeLine(stderr, "clean requires exactly one of --older-than <Nd> or --all")
+		writeLine(stderr, cleanUsage)
+		return int(model.ExitCodeConfigError)
+	}
+	if olderThan.set && olderThan.value == "" {
+		writef(stderr, "--older-than %q must be a positive whole-day value such as 30d\n", olderThan.value)
+		writeLine(stderr, cleanUsage)
+		return int(model.ExitCodeConfigError)
+	}
+
 	cutoff, err := cleanCutoff(olderThan.value, all, now)
 	if err != nil {
 		writeLine(stderr, err)
 		writeLine(stderr, cleanUsage)
 		return int(model.ExitCodeConfigError)
 	}
-	result, err := artifacts.CleanStandalone(opts.RepoRoot, cutoff, dryRun)
+	result, err := artifacts.Clean(opts.RepoRoot, artifacts.CleanOptions{
+		Scope:             scope,
+		RunID:             opts.RunID,
+		Cutoff:            cutoff,
+		HasCutoff:         !all,
+		IncludeIncomplete: includeIncomplete,
+		DryRun:            dryRun,
+	})
 	if err != nil {
 		writeLine(stderr, err)
 		return model.ExitCodeFor(err)
@@ -76,10 +138,17 @@ func cleanCommand(opts globalOptions, args []string, stdout, stderr io.Writer, n
 		writeLine(stdout, string(data))
 		return 0
 	}
+	label := "run(s)"
+	switch scope {
+	case artifacts.CleanScopeStandalone:
+		label = "standalone run(s)"
+	case artifacts.CleanScopeScoped:
+		label = "scoped run(s)"
+	}
 	if result.DryRun {
-		writef(stdout, "Would remove %d standalone run(s) (%d bytes); skipped %d run(s).\n", result.SelectedRuns, result.SelectedBytes, result.SkippedRuns)
+		writef(stdout, "Would remove %d %s (%d bytes); skipped %d run(s).\n", result.SelectedRuns, label, result.SelectedBytes, result.SkippedRuns)
 	} else {
-		writef(stdout, "Removed %d standalone run(s) (%d bytes); skipped %d run(s).\n", result.RemovedRuns, result.RemovedBytes, result.SkippedRuns)
+		writef(stdout, "Removed %d %s (%d bytes); skipped %d run(s).\n", result.RemovedRuns, label, result.RemovedBytes, result.SkippedRuns)
 	}
 	return 0
 }

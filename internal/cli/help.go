@@ -78,7 +78,7 @@ Commands:
   run         Run a configured or tagged ad-hoc command
   summarize   Create evidence artifacts from an existing raw log
   excerpt     Read one bounded failure excerpt
-  clean       Remove explicitly selected standalone evidence
+  clean       Remove explicitly selected run evidence
   runs        Inspect run evidence and command history
   config      Validate project configuration and rules
   rules       Inspect and manage project extraction rules
@@ -124,9 +124,13 @@ refs, merged before ambient AQUARIUM_CONTEXT).
 Verify a bounded excerpt by run and failure ID. The local --summary form reads
 a bounded regular summary file. Both forms use gaori.excerpt/v1 with --json.
 `,
-	"clean": `Usage: gaori clean (--older-than <Nd> | --all) [--dry-run]
+	"clean": `Usage: gaori clean [--scope standalone|scoped|all] [--run-id <id>] (--older-than <Nd> | --all) [--include-incomplete] [--dry-run]
 
-Remove explicitly selected completed standalone evidence. Use --dry-run first.
+Remove explicitly selected run evidence. Defaults to completed standalone runs.
+Use --scope scoped or --scope all with --all for .gaori/runs/scoped/ evidence
+(and optional --run-id <id> to restrict the scoped portion). Add
+--include-incomplete to remove unlocked incomplete or abandoned runs while
+protecting active advisory-locked runs. Use --dry-run first.
 `,
 	"runs": `Usage: gaori runs <command>
 

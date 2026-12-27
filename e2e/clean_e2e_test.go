@@ -112,6 +112,68 @@ func TestBinaryCleanContract(t *testing.T) {
 		}
 	})
 
+	t.Run("scoped all nested symlink and run-id boundaries", func(t *testing.T) {
+		repo := t.TempDir()
+		oldStandalone := writeBinaryCleanupRun(t, repo, "20000101T000000", true)
+		scopedA := filepath.Join(repo, ".gaori", "runs", "scoped", "slot-a", "artifacts", "test")
+		scopedB := filepath.Join(repo, ".gaori", "runs", "scoped", "slot-b", "artifacts", "test")
+		for _, dir := range []string{scopedA, scopedB} {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "unit.status.json"), []byte("done\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		external := filepath.Join(t.TempDir(), "keep.log")
+		if err := os.WriteFile(external, []byte("keep\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(external, filepath.Join(scopedA, "nested.log")); err != nil {
+			t.Fatal(err)
+		}
+
+		// --run-id without --scope scoped|all fails closed with exit 2.
+		badScope := exec.Command(bin, "--repo", repo, "--run-id", "slot-a", "clean", "--all")
+		badScope.Dir = repo
+		out, err := badScope.CombinedOutput()
+		requireExitCode(t, err, int(model.ExitCodeConfigError), out)
+
+		// --scope scoped --run-id slot-a removes slot-a (including nested symlink) and keeps external target, slot-b, and standalone.
+		scopedCmd := exec.Command(bin, "--repo", repo, "clean", "--scope", "scoped", "--run-id", "slot-a", "--all")
+		scopedCmd.Dir = repo
+		out, err = scopedCmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("scoped clean failed: %v output=%s", err, out)
+		}
+		if !strings.HasPrefix(string(out), "Removed 1 scoped run(s) ") {
+			t.Fatalf("unexpected scoped output %q", string(out))
+		}
+		if _, err := os.Stat(filepath.Join(repo, ".gaori", "runs", "scoped", "slot-a")); !os.IsNotExist(err) {
+			t.Fatalf("slot-a remains, err=%v", err)
+		}
+		if data, err := os.ReadFile(external); err != nil || string(data) != "keep\n" {
+			t.Fatalf("external target altered: %q err=%v", data, err)
+		}
+		if _, err := os.Stat(scopedB); err != nil {
+			t.Fatalf("slot-b removed unexpectedly: %v", err)
+		}
+		if _, err := os.Stat(oldStandalone); err != nil {
+			t.Fatalf("standalone removed unexpectedly: %v", err)
+		}
+
+		// --scope all removes both remaining standalone and slot-b.
+		allCmd := exec.Command(bin, "--repo", repo, "clean", "--scope", "all", "--all")
+		allCmd.Dir = repo
+		out, err = allCmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("all clean failed: %v output=%s", err, out)
+		}
+		if !strings.HasPrefix(string(out), "Removed 2 run(s) ") {
+			t.Fatalf("unexpected all output %q", string(out))
+		}
+	})
+
 	t.Run("symlink containment", func(t *testing.T) {
 		repo := t.TempDir()
 		runsDir := filepath.Join(repo, ".gaori", "runs", "standalone")

@@ -70,7 +70,7 @@ func TestCleanCommandContract(t *testing.T) {
 		if err := json.Unmarshal(stdout.Bytes(), &dryResult); err != nil {
 			t.Fatalf("decode cleanup JSON %q: %v", stdout.String(), err)
 		}
-		if dryResult != (artifacts.CleanupResult{DryRun: true, SelectedRuns: 1, SelectedBytes: int64(len("done\n")), SkippedRuns: 2}) {
+		if dryResult != (artifacts.CleanupResult{DryRun: true, SelectedRuns: 2, SelectedBytes: int64(2 * len("done\n")), SkippedRuns: 1}) {
 			t.Fatalf("unexpected dry-run result %+v", dryResult)
 		}
 		if _, err := os.Stat(oldRun); err != nil {
@@ -103,20 +103,24 @@ func TestCleanCommandContract(t *testing.T) {
 
 	t.Run("unsupported global state", func(t *testing.T) {
 		t.Parallel()
-		for name, opts := range map[string]globalOptions{
-			"config":     {ConfigPath: "custom.yaml"},
-			"output dir": {OutputDir: "evidence"},
-			"run id":     {RunID: "parent"},
+		for name, tc := range map[string]struct {
+			opts globalOptions
+			want string
+		}{
+			"config":     {opts: globalOptions{ConfigPath: "custom.yaml"}, want: "only the --repo, --run-id, and --json"},
+			"output dir": {opts: globalOptions{OutputDir: "evidence"}, want: "only the --repo, --run-id, and --json"},
+			"run id":     {opts: globalOptions{RunID: "parent"}, want: "--run-id requires explicit --scope scoped or --scope all"},
 		} {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
+				opts := tc.opts
 				opts.RepoRoot = t.TempDir()
 				var stdout, stderr bytes.Buffer
 				if exitCode := cleanCommand(opts, []string{"--all"}, &stdout, &stderr, now); exitCode != int(model.ExitCodeConfigError) {
 					t.Fatalf("exit=%d stdout=%q stderr=%q", exitCode, stdout.String(), stderr.String())
 				}
-				if !strings.Contains(stderr.String(), "only the --repo and --json") {
-					t.Fatalf("unexpected diagnostic %q", stderr.String())
+				if !strings.Contains(stderr.String(), tc.want) {
+					t.Fatalf("unexpected diagnostic %q, want %q", stderr.String(), tc.want)
 				}
 			})
 		}

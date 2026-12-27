@@ -46,9 +46,6 @@ func TestListRunsScopesAndLiveness(t *testing.T) {
 		markerOnly := listingPaths(t, repo, "standalone", "20261206T010202", "unit")
 		writeObservationMarker(t, markerOnly.RunningMarker, "earlier-attempt")
 		_ = listingPaths(t, repo, "standalone", "unknown", "unit")
-		if err := os.Symlink(standalone.BaseDir, filepath.Join(repo, ".gaori/runs/standalone/latest")); err != nil {
-			t.Fatal(err)
-		}
 		for index, id := range []string{"slot", "second"} {
 			paths := listingPaths(t, repo, "scoped", id, "unit")
 			writeListingOnlyStatus(t, repo, paths, "unit", id, stamp.Add(time.Duration(index)*time.Hour))
@@ -62,13 +59,19 @@ func TestListRunsScopesAndLiveness(t *testing.T) {
 			t.Fatal(err)
 		}
 		writeListingOnlyStatus(t, repo, custom, "unit", "external", stamp)
+		clean, err := CleanStandalone(repo, stamp.Add(time.Hour), true)
+		if err != nil || clean.SelectedRuns != 1 || clean.SkippedRuns != 2 {
+			t.Fatalf("cleanup parity before top-level symlink: %+v, %v", clean, err)
+		}
+		if err := os.Symlink(standalone.BaseDir, filepath.Join(repo, ".gaori/runs/standalone/latest")); err != nil {
+			t.Fatal(err)
+		}
 		flat, err := ListRuns(repo, ListSelectors{})
 		if err != nil || len(flat.Runs) != 1 || flat.SkippedRuns != 3 || flat.Runs[0].NativeID != observationStamp {
 			t.Fatalf("standalone: %+v, %v", flat, err)
 		}
-		clean, err := CleanStandalone(repo, stamp.Add(time.Hour), true)
-		if err != nil || clean.SelectedRuns != len(flat.Runs) || clean.SkippedRuns != flat.SkippedRuns {
-			t.Fatalf("cleanup parity: %+v, %v", clean, err)
+		if _, err := CleanStandalone(repo, stamp.Add(time.Hour), true); model.ExitCodeFor(err) != int(model.ExitCodeArtifactError) {
+			t.Fatalf("expected cleanup to reject top-level standalone symlink, got %v", err)
 		}
 		all, scoped := ListScopeAll, ListScopeScoped
 		combined, err := ListRuns(repo, ListSelectors{Scope: &all})

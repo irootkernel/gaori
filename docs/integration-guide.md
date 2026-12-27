@@ -40,7 +40,7 @@ The default adoption model is selective: route commands through Gaori when their
 | Standalone artifacts | Yes | Collision-free `.gaori/runs/standalone/<UTC-timestamp>[-NNN]/` or `<output-dir>/runs/...`. |
 | Parent run artifacts | Yes | `--run-id <id>` writes only under `.gaori/runs/scoped/<id>/artifacts/test/`, using atomic ordered publication and Unix single-writer slot locking (`exit 3` on live contention). |
 | Live running marker | Yes | CLI `run` and both MCP start paths write a separate, non-authoritative, bounded redacted `<command-id>.running.json` marker before opening `raw.log` and unlink it only after `status.json` publication succeeds (`ADR-0024`). Intended for read-only out-of-process cockpit observers; `status.json` remains strictly terminal. |
-| Standalone cleanup | Yes | `clean (--older-than <Nd> \| --all) [--dry-run]` applies an explicit operator policy only to completed default standalone runs. |
+| Evidence cleanup | Yes | `clean [--scope standalone\|scoped\|all] [--run-id <id>] (--older-than <Nd> \| --all) [--include-incomplete] [--dry-run]` applies an explicit operator policy to default completed standalone runs or explicitly selected scoped / incomplete unlocked runs while protecting live advisory-locked runs (`ADR-0027`). |
 | Run listing | Yes | `runs list` defaults to completed standalone evidence. Both output modes page rooted status and optional marker observations with a default of 20, a maximum of 50, exact-match `--context-ref <ref>` filtering, and selector-bound `--cursor` continuation. |
 | Run-addressed observation | Yes | `runs show` reads terminal evidence and marker liveness (including bounded `run_ref` and recorded `context_refs`). Run-addressed `excerpt` verifies one retained failure excerpt. Both accept an expected attempt ID. |
 | Correlation context refs | Yes | Repeatable CLI `--context-ref <ref>` (`run`, `summarize`), CLI-only ambient `AQUARIUM_CONTEXT`, and per-start MCP `context_refs` attach up to 16 opaque attribution refs in `status.json` (outside `status_hash`) and `.running.json`; `runs list --context-ref` filters by exact match and `version --json` advertises `"capabilities": ["context_refs"]` (`ADR-0026`). |
@@ -100,7 +100,7 @@ These are current boundaries, not hidden partial features:
 - Automatic parser selection or reparsing. `parsers detect` reports candidates for a log; the operator or agent still passes `--parser <label>` explicitly, and Gaori never re-summarizes a completed run on its own.
 - Redaction of the original raw log or of literal artifact-reference paths.
 - Automatic promotion of `.gaori/rule-proposals/` into active project rules.
-- Automatic retention, scheduled cleanup, cleanup of incomplete or scoped runs, and cleanup of caller-selected output directories.
+- Automatic retention, scheduled cleanup, and cleanup of caller-selected `--output-dir` directories. (Explicit operator `gaori clean` supports `--scope scoped|all`, `--run-id <id>`, and `--include-incomplete` per `ADR-0027` while protecting live advisory-locked runs.)
 - Consumer-specific evidence snapshots. Consumers should use or normalize the existing status, summary, and raw-log references.
 - A bundled CI-provider workflow or a cross-platform release matrix. The repository tests platform-neutral behavior plus additional Unix-only install, process-group, and signal behavior.
 
@@ -248,7 +248,7 @@ gaori clean --older-than 30d --dry-run
 gaori clean --older-than 30d
 ```
 
-Use `--all` only when all completed standalone history is intentionally disposable. Omitting both selectors or supplying both fails with exit code `2` and deletes nothing. Cleanup uses run-directory UTC timestamps, skips incomplete and unrecognized entries, and never touches `.gaori/runs/scoped/`, project config/rules/proposals/toolchain metadata, or `--output-dir` evidence. `--json` returns deterministic selection, deletion, byte, and skipped counts. The parent still owns the retention policy and coordination with evidence consumers.
+Use `--all` only when all eligible runs in the selected scope are intentionally disposable. Under default `--scope standalone`, omitting both `--older-than <Nd>` and `--all` (or supplying both) fails with exit code `2` and deletes nothing; `--scope scoped` and `--scope all` require `--all` and reject `--older-than <Nd>` with exit code `2`. Add `--run-id <id>` only with explicit `--scope scoped` or `--scope all` (under `--scope all`, it restricts only the scoped portion), and `--include-incomplete` to delete unlocked incomplete or `abandoned` runs while live advisory-locked runs and `unknown`-lock non-terminal markers stay protected during command-start inspection. Non-state nested symlinks/special files inside a verified owned run directory are unlinked via `os.Root.RemoveAll` without following them; top-level symlinks, symlinked scoped `artifacts`/`test`, symlinked/non-regular top-level state files, and `.gaori` escapes still fail closed with exit `3`. Project config/rules/proposals/toolchain metadata and `--output-dir` evidence are never touched. `--json` returns deterministic selection, deletion, byte, and skipped counts. The parent still owns the retention policy and coordination with evidence consumers.
 
 ## 4. Consume artifacts by purpose
 

@@ -70,7 +70,8 @@ scaling was qualified by the historical LOMEM campaign; since FLOG-012,
 | `GAORI-REQ-RQCLE-002` | `TestCleanCommandContract`; `TestBinaryCleanContract` |
 | `GAORI-REQ-RQCLE-003` | `TestCleanStandaloneSelectsCompletedRunsAndPreservesOtherState`; `TestCleanCutoffUsesWholeUTCDays`; `TestBinaryCleanContract` |
 | `GAORI-REQ-RQCLE-004` | `TestCleanCommandContract`; `TestBinaryCleanContract`; `TestDocumentedCLIWorkflowAgainstFreshFixture` |
-| `GAORI-REQ-RQCLE-005` | `TestCleanStandaloneRejectsUnsafeTargetsBeforeDeletion`; `TestCleanStandaloneContainsGaoriSymlinks`; `TestBinaryCleanContract` |
+| `GAORI-REQ-RQCLE-005` | `TestCleanStandaloneRejectsUnsafeTargetsBeforeDeletion`; `TestCleanStandaloneContainsGaoriSymlinks`; `TestCleanRejectsTopLevelStateFIFOAndRemovesNestedFIFO`; `TestBinaryCleanContract` |
+| `GAORI-REQ-RQCLE-006` | `TestCleanScopesRunIDIncompleteAndLockProtection`; `TestCleanRejectsTopLevelStateFIFOAndRemovesNestedFIFO`; `TestCleanScopeAndFlagValidation`; `TestCleanCommandContract`; `TestCleanStandaloneRejectsUnsafeTargetsBeforeDeletion`; `TestBinaryCleanContract`; `TestBinaryCleanProtectsLiveFlockRuns`; `TestUseGaoriCleanupAdvisoryContract` |
 | `GAORI-REQ-RQEXT-001` | `TestProcessGenericFailureProducesPreciseSpan` |
 | `GAORI-REQ-RQEXT-002` | `TestValidateAcceptsImplementedParsers`; `TestProcessVitestFixture`; `TestProcessPytestFixture`; `TestProcessGoTestFixture`; `TestProcessPlaywrightFixture`; `TestProcessExtendedParserFixtures`; `TestParserIndicatesFailure`; `TestGoTestFailureVariants`; `TestFrameworkParsersFromCapturedStream`; `TestFrameworkParsersFromRawLogFile`; `TestConfiguredRunsUseSpecializedParsers`; `TestBinaryExtractionContracts` |
 | `GAORI-REQ-RQEXT-003` | `TestProcessGenericFailureProducesPreciseSpan`; `TestProcessRulesBoundsUnvalidatedContext` |
