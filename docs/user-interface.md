@@ -1,7 +1,7 @@
 # Gaori User Interface
 
-Status: Current source-tree interface; complete through `RSTAT`, `LIVEM` (`RQLIV`), `OBSRV` (`RQOBS`), and `CTXRF` (`RQCTX`)
-Scope: CLI and local STDIO MCP interfaces for Gaori v0.1
+Status: Current source-tree interface; complete through `RSTAT`, `LIVEM` (`RQLIV`), `OBSRV` (`RQOBS`), `CTXRF` (`RQCTX`), and `WFFIX`
+Scope: CLI and local STDIO MCP interfaces for Gaori v0.2
 
 This is the complete command reference. First-time users should begin with the repository [README](../README.md); parent-project owners should use the [integration guide](integration-guide.md) for ownership boundaries and adoption steps.
 
@@ -378,7 +378,7 @@ gaori runs list --scope all --include-running
 An empty page has this JSON shape.
 
 ```json
-{"schema":"gaori.runs-list/v1","tool_version":"v0.2.0","source":{"revision":"sha256:81de950e8d0b7b4782624c00b3c3ff7e09d784fcb0205ceff5008467c5621041"},"data":{"runs":[],"skipped_runs":0},"page":{"next_cursor":null}}
+{"schema":"gaori.runs-list/v1","tool_version":"v0.2.1","source":{"revision":"sha256:81de950e8d0b7b4782624c00b3c3ff7e09d784fcb0205ceff5008467c5621041"},"data":{"runs":[],"skipped_runs":0},"page":{"next_cursor":null}}
 ```
 
 ## JSON observation

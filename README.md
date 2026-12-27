@@ -65,7 +65,7 @@ Projects that pin a local Gaori toolchain can install the versioned binary at `~
 VERSION=0.2.1 make install-toolchain
 ```
 
-`gaori version` and `gaori --version` print `gaori v<version>`. Starting with the CLI observation cutover and correlation context refs in this source tree, both JSON forms report `name`, the single-`v` `version`, `capabilities` (`["context_refs"]`), all nine observation `read_schemas`, and the 14 typed `errors`. Check the process exit before decoding and read successful observation payloads from `data`. Observation failures return `gaori.error/v1` on stdout and diagnostics on stderr. See the [CLI observation contract](docs/user-interface.md#json-observation).
+`gaori version` and `gaori --version` print `gaori v<version>`. Starting with v0.2.1, both JSON forms report `name`, the single-`v` `version`, `capabilities` (`["context_refs"]`), all nine observation `read_schemas`, and the 14 typed `errors`. Check the process exit before decoding and read successful observation payloads from `data`. Observation failures return `gaori.error/v1` on stdout and diagnostics on stderr. See the [CLI observation contract](docs/user-interface.md#json-observation).
 
 ## Optional: configure an AI coding agent
 
