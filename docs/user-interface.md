@@ -125,7 +125,7 @@ gaori --version
 gaori version --json
 ```
 
-Both human commands print `gaori v<version>`. `gaori version --json` and `gaori --version --json` return the same object with exactly `name`, `version`, `capabilities` (`["context_refs"]`), `read_schemas`, and `errors`. The `version` string includes exactly one `v` prefix, including development versions such as `v0.1.20-dev.<sha12>`. The handshake advertises all nine observation reads in command order and the 14 errors in code order. See the [command matrix](architecture-decision-records/README.md#i4-command-matrix-envelopes-and-handshake), [observation error table](architecture-decision-records/README.md#typed-errors-and-pre-dispatch-behavior), and [ADR-0026](architecture-decision-records/README.md#adr-0026-correlation-context-refs-as-opaque-attribution-hints).
+Both human commands print `gaori v<version>`. `gaori version --json` and `gaori --version --json` return the same object with exactly `name`, `version`, `capabilities` (`["context_refs"]`), `read_schemas`, and `errors`. The `version` string includes exactly one `v` prefix, including development versions such as `v0.2.1-dev.<sha12>`. The handshake advertises all nine observation reads in command order and the 14 errors in code order. See the [command matrix](architecture-decision-records/README.md#i4-command-matrix-envelopes-and-handshake), [observation error table](architecture-decision-records/README.md#typed-errors-and-pre-dispatch-behavior), and [ADR-0026](architecture-decision-records/README.md#adr-0026-correlation-context-refs-as-opaque-attribution-hints).
 
 For deterministic automation, the bundled `scripts/gaori-toolchain` resolver uses this precedence:
 
@@ -146,7 +146,7 @@ Versioned selection uses local metadata such as:
 ```yaml
 schema_version: "gaori.toolchain.v1"
 gaori:
-  cli_version: "0.1.20"
+  cli_version: "0.2.1"
 ```
 
 An absolute override may be recorded with an optional version assertion:
@@ -154,7 +154,7 @@ An absolute override may be recorded with an optional version assertion:
 ```yaml
 schema_version: "gaori.toolchain.v1"
 gaori:
-  cli_version: "0.1.20"
+  cli_version: "0.2.1"
   binary_path: "/absolute/path/to/gaori"
 ```
 

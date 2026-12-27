@@ -36,7 +36,7 @@ Gaori is not a test gate or verification authority. The parent project decides w
 Install the current release with Go. Command surfaces added since that release are documented here as they land, and the release notes under [docs/releases/](docs/releases/) record what each published version actually contains, so build from source when you need a surface the pinned release does not have yet:
 
 ```bash
-go install github.com/irootkernel/gaori@v0.1.20
+go install github.com/irootkernel/gaori@v0.2.1
 gaori --version
 ```
 
@@ -59,10 +59,10 @@ From a source checkout, use:
 make install
 ```
 
-Projects that pin a local Gaori toolchain can install the versioned binary at `~/.local/gaori/toolchains/v0.1.20/bin/`:
+Projects that pin a local Gaori toolchain can install the versioned binary at `~/.local/gaori/toolchains/v0.2.1/bin/`:
 
 ```bash
-VERSION=0.1.20 make install-toolchain
+VERSION=0.2.1 make install-toolchain
 ```
 
 `gaori version` and `gaori --version` print `gaori v<version>`. Starting with the CLI observation cutover and correlation context refs in this source tree, both JSON forms report `name`, the single-`v` `version`, `capabilities` (`["context_refs"]`), all nine observation `read_schemas`, and the 14 typed `errors`. Check the process exit before decoding and read successful observation payloads from `data`. Observation failures return `gaori.error/v1` on stdout and diagnostics on stderr. See the [CLI observation contract](docs/user-interface.md#json-observation).
@@ -134,7 +134,7 @@ an entrypoint from one revision with references from another. The current
 `existing-logs.md`, `fallbacks.md`, `lifecycle.md`, `read-json.md`, `recovery.md`, and
 `retention.md`. `use-gaori-status` is self-contained in its own `SKILL.md`.
 
-The published v0.1.20 source archive includes both skills with that release's
+The published v0.2.1 source archive includes both skills with that release's
 resource layout; this checkout may contain newer guidance. Record the selected
 commit or tag and any local changes when handing source guidance to another
 project. Binary installation through `go install`, `make install`, or
@@ -144,7 +144,7 @@ Neither skill is installed or activated by Gaori itself.
 
 ## Use the local MCP server
 
-Gaori v0.1.20 includes the STDIO MCP server, terminal-only `await_run`, and read-only historical statistics and live estimates for local coding agents. Register the selected v0.1.20 binary from the repository that should own test artifacts:
+Gaori v0.2.1 includes the STDIO MCP server, terminal-only `await_run`, and read-only historical statistics and live estimates for local coding agents. Register the selected v0.2.1 binary from the repository that should own test artifacts:
 
 ```bash
 make build

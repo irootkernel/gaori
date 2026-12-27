@@ -20,7 +20,7 @@ func TestVersionHumanOutput(t *testing.T) {
 	if exitCode != 0 {
 		t.Fatalf("exitCode = %d, want 0", exitCode)
 	}
-	if got, want := stdout.String(), "gaori v0.1.20\n"; got != want {
+	if got, want := stdout.String(), "gaori v0.2.1\n"; got != want {
 		t.Fatalf("stdout = %q, want %q", got, want)
 	}
 	if stderr.Len() != 0 {
@@ -34,7 +34,7 @@ func TestVersionShortcutWithProtectedCommands(t *testing.T) {
 	writeRunsListStatus(t, repo, "20260801T000000", "unit", []string{"unit"}, "passed", 0)
 	for _, args := range [][]string{{"run", "unit", "--version"}, {"clean", "--all", "--version"}} {
 		exit, stdout, stderr := runMain(t, append([]string{"--repo", repo}, args...)...)
-		if exit != 0 || stdout != "gaori v0.1.20\n" || stderr != "" {
+		if exit != 0 || stdout != "gaori v0.2.1\n" || stderr != "" {
 			t.Fatalf("%v exit=%d stdout=%q stderr=%q", args, exit, stdout, stderr)
 		}
 	}

@@ -142,7 +142,7 @@ func requireObservationJSON(t *testing.T, output []byte, schema string) map[stri
 	}
 	fields := requireJSONFields(t, output, keys...)
 	source := requireJSONFields(t, fields["source"], "revision")
-	if string(fields["schema"]) != strconv.Quote(schema) || string(fields["tool_version"]) != `"v0.1.20"` ||
+	if string(fields["schema"]) != strconv.Quote(schema) || string(fields["tool_version"]) != `"v0.2.1"` ||
 		string(source["revision"]) != strconv.Quote(artifacts.ObservationRevision(fields["data"], fields["page"])) {
 		t.Fatalf("unexpected observation envelope: %s", output)
 	}
@@ -153,7 +153,7 @@ func requireObservationErrorJSON(t *testing.T, output []byte, code string) {
 	t.Helper()
 	fields := requireJSONFields(t, output, "schema", "tool_version", "error")
 	body := requireJSONFields(t, fields["error"], "code", "retryable")
-	if string(fields["schema"]) != `"gaori.error/v1"` || string(fields["tool_version"]) != `"v0.1.20"` ||
+	if string(fields["schema"]) != `"gaori.error/v1"` || string(fields["tool_version"]) != `"v0.2.1"` ||
 		string(body["code"]) != strconv.Quote(code) || string(body["retryable"]) != "false" {
 		t.Fatalf("unexpected error envelope for %q: %s", code, output)
 	}

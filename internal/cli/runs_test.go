@@ -221,7 +221,7 @@ func TestRunsListCutover(t *testing.T) {
 	if exit, out, stderr := runMain(t, "--repo", repo, "runs", "list", "--tag", "unmatched"); exit != 0 || stderr != "" || out != "No runs matched\nRuns: 0 (skipped=0)\n" {
 		t.Fatalf("empty human list exit=%d stdout=%q stderr=%q", exit, out, stderr)
 	}
-	if exit, out, stderr := runMain(t, "runs", "list", "--version"); exit != 0 || stderr != "" || out != "gaori v0.1.20\n" {
+	if exit, out, stderr := runMain(t, "runs", "list", "--version"); exit != 0 || stderr != "" || out != "gaori v0.2.1\n" {
 		t.Fatalf("version shortcut: %d stdout=%q stderr=%q", exit, out, stderr)
 	}
 	if exit, out, stderr := runMain(t, "runs", "list", "--scope", "--version"); exit != 2 || out != "" || !strings.Contains(stderr, "unsupported scope") {

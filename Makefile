@@ -4,7 +4,7 @@ unexport AQUARIUM_CONTEXT
 BINARY := gaori
 .DEFAULT_GOAL := build
 BIN_DIR := bin
-VERSION ?= 0.1.20
+VERSION ?= 0.2.1
 COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 BUILD_DATE ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 TOOLCHAIN_ROOT ?= $(HOME)/.local/gaori/toolchains
