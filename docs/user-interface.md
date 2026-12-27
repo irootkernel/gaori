@@ -344,12 +344,12 @@ Tags are rule selectors, not command selectors or automatic rule generators. The
 
 ## Clean mode notes
 
-- Exactly one selector is required. `--older-than <Nd>` accepts a positive whole number of 24-hour days; `--all` selects all eligible history. Missing, repeated, empty, zero, negative, malformed, overflowing, or combined selectors fail with config exit code `2` before inspection or deletion.
-- Run age comes from the validated UTC directory name `YYYYMMDDTHHMMSS[-NNN...]`, not mtime. A run at the cutoff is retained, and `--all` retains directories stamped in the command's current UTC second.
-- Only a timestamp-valid directory containing a regular top-level `<command-id>.status.json` is complete and eligible. Incomplete and unrecognized entries are counted as skipped.
-- Cleanup is limited to `.gaori/runs/standalone/`. It never removes `.gaori/tester.yaml`, rules, proposals, toolchain metadata, `.gaori/runs/scoped/`, or artifacts created through `--output-dir`.
-- Candidate trees are fully inspected before deletion. Symlinks, special files, containment failures, and unsafe path changes fail with artifact exit code `3`; `--dry-run` performs the same selection and validation without deletion.
-- Human output reports selected or removed runs, regular-file bytes, and skipped entries. `--json` emits exactly `dry_run`, `selected_runs`, `selected_bytes`, `removed_runs`, `removed_bytes`, and `skipped_runs`.
+- Exactly one selector is required. `--older-than <Nd>` accepts a positive whole number of 24-hour days and is limited to the default `standalone` scope; `--all` selects all eligible history and is required for `--scope scoped` and `--scope all`. Missing, repeated, empty, zero, negative, malformed, overflowing, or combined selectors fail with config exit code `2` before inspection or deletion.
+- Standalone run age comes from the validated UTC directory name `YYYYMMDDTHHMMSS[-NNN...]`, not mtime. A run at the cutoff is retained, and `--all` retains standalone directories stamped in the command's current UTC second.
+- By default, only complete run directories are eligible, and incomplete or unrecognized entries are counted as skipped. Add `--include-incomplete` to also select unlocked incomplete or `abandoned` run directories while protecting live advisory-locked runs and non-terminal markers when advisory locks are unsupported.
+- Cleanup targets `.gaori/runs/standalone/` by default, `.gaori/runs/scoped/` under `--scope scoped` (optionally restricted by `--run-id <id>`), or both under `--scope all` (where `--run-id <id>` restricts only the scoped portion and absent scoped targets contribute zero scoped counts). It never removes `.gaori/tester.yaml`, rules, proposals, toolchain metadata, or artifacts created through `--output-dir`.
+- Candidate trees are fully inspected before deletion. Non-state nested symlinks, FIFOs, and sockets inside verified owned run directories are unlinked without following targets, while `.gaori` escapes, top-level symlinks or non-directories, symlinked scoped `artifacts`/`test` directories, non-regular top-level state files, and unsafe path changes fail with artifact exit code `3`; `--dry-run` performs the same selection and validation without deletion.
+- Human output reports selected or removed `standalone run(s)`, `scoped run(s)`, or `run(s)`, regular-file bytes, and skipped entries. `--json` emits exactly `dry_run`, `selected_runs`, `selected_bytes`, `removed_runs`, `removed_bytes`, and `skipped_runs`.
 
 ## Correlation context refs
 
