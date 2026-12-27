@@ -2,6 +2,8 @@
 
 This file records concise shipped outcomes and the planned next stable release. Release notes before v0.1.15 remain under [`docs/releases/`](docs/releases/).
 
+## v0.2.2 - Unreleased
+
 ## v0.2.1 - 2026-12-28
 
 ### Added
